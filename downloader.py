@@ -2,9 +2,11 @@
 
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -66,6 +68,7 @@ class Progress:
     index: int | None       # posição na playlist
     count: int | None       # total da playlist
     title: str
+    filename: str = ""      # arquivo que o yt-dlp está escrevendo (para limpar se cancelar)
 
 
 @dataclass
@@ -125,6 +128,7 @@ def friendly_error(message: str) -> str:
         (("premieres in", "live event will begin"), "Esta transmissão ainda não começou."),
         (("requested format is not available",), "Este formato ou qualidade não está disponível para este vídeo."),
         (("video unavailable", "is not available", "has been removed"), "Este vídeo não está disponível."),
+        (("http error 404",), "Não encontrei nada neste link."),
         (("getaddrinfo", "timed out", "urlopen error", "connection", "network is unreachable"),
          "Não consegui me conectar. Verifique sua internet."),
         (("no space left",), "Não há espaço suficiente no disco."),
@@ -187,11 +191,12 @@ def build_command(tools: Tools, r: Request) -> list[str]:
         "-P", str(r.folder),
         "-o", output,
         # Saída pensada para o app ler: uma linha por atualização, com campos separados por |
+        # (o título fica por último porque pode conter |; o yt-dlp já troca | por ｜ nos nomes de arquivo)
         "--newline", "--progress", "--no-simulate",
         "--progress-template",
         "download:@@P %(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|"
         "%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|"
-        "%(info.playlist_index)s|%(info.n_entries)s|%(info.title)s",
+        "%(info.playlist_index)s|%(info.n_entries)s|%(progress.filename)s|%(info.title)s",
         "--progress-template", "postprocess:@@S %(progress.status)s|%(progress.postprocessor)s",
         "--print", "after_move:@@F %(filepath)s",
         "--", normalize_url(r.url),
@@ -225,7 +230,10 @@ def _thumbnail_of(info: dict) -> str | None:
 
 def fetch_preview(tools: Tools, url: str) -> Preview:
     url = normalize_url(url)
-    command = [*_base_command(tools), "-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--", url]
+    # player_skip=js: a prévia só precisa de título, capa e duração, então pulamos o "desafio"
+    # de JavaScript do YouTube (no QuickJS ele leva uns 8 s; sem ele a prévia sai em ~3 s)
+    command = [*_base_command(tools), "-J", "--flat-playlist", "--no-playlist", "--no-warnings",
+               "--extractor-args", "youtube:player_skip=js", "--", url]
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=90, stdin=subprocess.DEVNULL, **process_options())
@@ -272,7 +280,7 @@ def _number(text: str) -> float | None:
 
 
 def _parse_progress(text: str) -> Progress:
-    status, done, total, estimate, speed, eta, index, count, title = text.split("|", 8)
+    status, done, total, estimate, speed, eta, index, count, filename, title = text.split("|", 9)
     done, total = _number(done), _number(total) or _number(estimate)
     fraction = min(done / total, 1.0) if done is not None and total else None
     if status == "finished":
@@ -282,7 +290,15 @@ def _parse_progress(text: str) -> Progress:
         fraction=fraction, speed=_number(speed), eta=_number(eta),
         index=int(index) if index else None, count=int(count) if count else None,
         title="" if title == "NA" else title,
+        filename="" if filename == "NA" else filename,
     )
+
+
+def _base_name(filename: str) -> str:
+    """'Título.f299.mp4' ou 'Título.mp4.part' -> 'Título' (o nome sem o formato e a extensão)."""
+    name = Path(filename).name.removesuffix(".part")
+    match = re.match(r"(.+?)(?:\.f[\w-]+)?\.[^.]+$", name)
+    return match.group(1) if match else name
 
 
 class Download:
@@ -294,16 +310,53 @@ class Download:
 
     def __init__(self, tools: Tools, request: Request, on_event: Callable[[str, object], None]):
         self.command = build_command(tools, request)
+        self.playlist = request.playlist
         self.on_event = on_event
         self._process: subprocess.Popen | None = None
         self._cancelled = False
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._started_at = 0.0
+        self._written: set[Path] = set()  # arquivos que o yt-dlp começou a escrever
 
     def start(self) -> None:
-        threading.Thread(target=self._run, daemon=True).start()
+        self._started_at = time.time()
+        self._thread.start()
 
     def cancel(self) -> None:
         self._cancelled = True
         self._kill()
+
+    def wait(self, timeout: float) -> None:
+        """Espera o download terminar (usado ao fechar o app, para dar tempo de limpar)."""
+        if self._thread.is_alive():
+            self._thread.join(timeout)
+
+    def _cleanup(self, finished_files: list[Path]) -> None:
+        """Depois de cancelar, apaga as sobras (.part, .ytdl, partes .f299.mp4, temporários...).
+
+        Só apaga arquivos com o mesmo nome do que estava sendo baixado, modificados depois
+        que o download começou e que não sejam arquivos já prontos.
+        """
+        keep = {path.resolve() for path in finished_files}
+        bases = {(path.parent, _base_name(path.name)) for path in self._written}
+        for attempt in range(3):  # no Windows o arquivo pode ficar preso por um instante
+            leftovers = []
+            for folder, base in bases:
+                if not folder.is_dir():
+                    continue
+                for path in folder.iterdir():
+                    if not path.name.startswith(base + ".") or path.resolve() in keep:
+                        continue
+                    try:
+                        if path.is_file() and path.stat().st_mtime >= self._started_at - 2:
+                            path.unlink()
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        leftovers.append(path)
+            if not leftovers:
+                return
+            time.sleep(0.5)
 
     def _kill(self) -> None:
         process = self._process
@@ -337,9 +390,12 @@ class Download:
             line = line.rstrip()
             if line.startswith("@@P "):
                 try:
-                    self.on_event("progress", _parse_progress(line[4:]))
+                    progress = _parse_progress(line[4:])
                 except ValueError:
-                    pass
+                    continue
+                if progress.filename:
+                    self._written.add(Path(progress.filename))
+                self.on_event("progress", progress)
             elif line.startswith("@@S "):
                 status, _, name = line[4:].partition("|")
                 if status == "started":
@@ -352,7 +408,11 @@ class Download:
                 errors.append(line[6:].strip())
 
         code = self._process.wait()
-        if self._cancelled:
+        # Se o arquivo ficou pronto antes de o cancelamento chegar, vale como concluído
+        # (numa playlist não: os vídeos que faltavam não foram baixados)
+        finished_anyway = code == 0 or (files and not self.playlist)
+        if self._cancelled and not finished_anyway:
+            self._cleanup(files)
             result = Result(ok=False, cancelled=True, files=files)
         elif code == 0 or files:
             # Numa playlist, alguns vídeos podem falhar e o resto dar certo

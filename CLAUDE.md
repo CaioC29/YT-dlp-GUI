@@ -60,14 +60,17 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 - Testado: download do yt-dlp e `-U`; detecção do ffmpeg do winget; download e extração
   do ffmpeg do gyan.dev (13 s); testes sem rede de `build_command`, `_parse_progress`,
   `friendly_error` e `looks_like_url`; e o visual da tela, com prints.
-- **Ainda não testado:** o fluxo completo com o QuickJS, a prévia real e um download de
-  verdade (MP4/MP3/playlist/cancelar). Na sessão anterior, o sistema de permissões
-  bloqueou o download e a execução do QuickJS, então peça ao usuário antes. Vídeo curto
-  bom para testes: `https://www.youtube.com/watch?v=jNQXAC9IVRw` (19 s).
-- Pontos a observar no teste: se os nomes das etapas em `downloader.STAGES` batem com o
-  que o yt-dlp imprime em `%(progress.postprocessor)s`; se títulos com acento chegam
-  certos (UTF-8); se o cancelamento mata o ffmpeg junto; e se ficam arquivos `.part`
-  depois de cancelar.
+- Testado sem interface (com as funções do app), com yt-dlp 2026.12.06 e QuickJS-NG
+  0.18: prévia; downloads em MP4, MOV, WEBM, MP3, M4A, WAV e OPUS; nomes das etapas
+  (batem com `STAGES`; o "Finalizando…" é o `MoveFiles`); e cancelamento (encerra o
+  yt-dlp, o ffmpeg e o qjs, e apaga as sobras). Vídeos de teste:
+  `https://www.youtube.com/watch?v=jNQXAC9IVRw` (19 s) e `aqz-KE-bpKQ` (10 min, para
+  cancelar). O sistema de permissões só deixa rodar quando o usuário pede explicitamente.
+- **O QuickJS leva ~8 s por vídeo** para resolver o desafio do YouTube, sem cache entre
+  execuções. Por isso a prévia usa `--extractor-args youtube:player_skip=js`
+  (10 s → 2,7 s, mesmos dados). No download não dá para pular.
+- **Ainda não testado:** playlist, título com acento num arquivo real e o fluxo pela
+  janela (clicando).
 
 ## Próximos passos
 

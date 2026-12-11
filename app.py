@@ -593,7 +593,8 @@ class App(ctk.CTk):
         )
         self.saved_files = []
         self.download = Download(self.tools, request, lambda kind, data: self._emit(f"download_{kind}", data))
-        self._show_status("Iniciando…", None, detail="", buttons=(self.cancel_button,))
+        self._show_status("Iniciando…", None, detail="Lendo as informações do link. Isso leva alguns segundos.",
+                          buttons=(self.cancel_button,))
         self.download.start()
 
     def _on_download_progress(self, p: Progress):
@@ -662,6 +663,7 @@ class App(ctk.CTk):
             if not messagebox.askyesno("Download em andamento", "Um download está em andamento. Cancelar e sair?"):
                 return
             self.download.cancel()
+            self.download.wait(10)  # dá tempo de apagar os arquivos incompletos
         self.destroy()
 
 
