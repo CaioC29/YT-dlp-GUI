@@ -1,0 +1,362 @@
+"""Conversa com o yt-dlp: lê as informações do link (prévia) e faz o download."""
+
+import json
+import os
+import signal
+import subprocess
+import threading
+import urllib.parse
+from dataclasses import dataclass, field
+from io import BytesIO
+from pathlib import Path
+from typing import Callable
+
+from PIL import Image
+
+from tools import IS_WINDOWS, Tools, http_get, process_options
+
+# Opções que aparecem na tela -> valor usado no yt-dlp
+VIDEO_FORMATS = ["MP4", "MOV", "WEBM"]
+AUDIO_FORMATS = ["MP3", "M4A", "WAV", "OPUS"]
+VIDEO_QUALITIES = {
+    "Melhor disponível": None, "2160p (4K)": 2160, "1440p": 1440,
+    "1080p": 1080, "720p": 720, "480p": 480, "360p": 360,
+}
+AUDIO_QUALITIES = {"Melhor disponível": "0", "320 kbps": "320K", "192 kbps": "192K", "128 kbps": "128K"}
+
+# Etapas que acontecem depois do download (nomes internos do yt-dlp)
+STAGES = {
+    "Merger": "Juntando vídeo e áudio…",
+    "ExtractAudio": "Convertendo o áudio…",
+    "FFmpegExtractAudio": "Convertendo o áudio…",
+    "VideoRemuxer": "Convertendo o vídeo…",
+    "FFmpegVideoRemuxer": "Convertendo o vídeo…",
+    "EmbedThumbnail": "Adicionando a capa…",
+    "FFmpegEmbedThumbnail": "Adicionando a capa…",
+    "Metadata": "Salvando as informações…",
+    "FFmpegMetadata": "Salvando as informações…",
+}
+
+
+@dataclass
+class Request:
+    url: str
+    audio: bool
+    fmt: str            # "MP4", "MP3"...
+    quality: str        # uma chave de VIDEO_QUALITIES ou AUDIO_QUALITIES
+    folder: Path
+    playlist: bool
+
+
+@dataclass
+class Preview:
+    title: str
+    subtitle: str
+    tag: str
+    thumbnail_url: str | None
+    is_playlist: bool       # o link é só de uma playlist
+    offers_playlist: bool   # o link é de um vídeo que faz parte de uma playlist
+
+
+@dataclass
+class Progress:
+    fraction: float | None
+    speed: float | None     # bytes por segundo
+    eta: float | None       # segundos
+    index: int | None       # posição na playlist
+    count: int | None       # total da playlist
+    title: str
+
+
+@dataclass
+class Result:
+    ok: bool
+    cancelled: bool = False
+    error: str | None = None
+    failed_items: int = 0
+    files: list[Path] = field(default_factory=list)
+
+
+class PreviewError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Links
+# ---------------------------------------------------------------------------
+def normalize_url(text: str) -> str:
+    text = text.strip()
+    if text and "://" not in text:
+        text = "https://" + text
+    return text
+
+
+def looks_like_url(text: str) -> bool:
+    text = text.strip()
+    if not text or " " in text:
+        return False
+    host = urllib.parse.urlparse(normalize_url(text)).netloc
+    return "." in host
+
+
+def _query(url: str) -> dict:
+    return urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+
+
+def is_playlist_only(url: str) -> bool:
+    """Link de playlist sem um vídeo específico (ex.: youtube.com/playlist?list=...)."""
+    q = _query(url)
+    return "list" in q and "v" not in q
+
+
+# ---------------------------------------------------------------------------
+# Erros
+# ---------------------------------------------------------------------------
+def friendly_error(message: str) -> str:
+    """Traduz os erros mais comuns do yt-dlp para algo que qualquer pessoa entenda."""
+    m = message.lower()
+    checks = [
+        (("unsupported url",), "Este link não é suportado."),
+        (("is not a valid url",), "Isso não parece ser um link válido."),
+        (("private video",), "Este vídeo é privado."),
+        (("confirm your age", "age-restricted"), "Este vídeo tem restrição de idade e exige login."),
+        (("sign in to confirm", "not a bot"), "O YouTube pediu uma verificação anti-robô. Tente de novo mais tarde."),
+        (("members-only", "join this channel"), "Este vídeo é exclusivo para membros do canal."),
+        (("premieres in", "live event will begin"), "Esta transmissão ainda não começou."),
+        (("requested format is not available",), "Este formato ou qualidade não está disponível para este vídeo."),
+        (("video unavailable", "is not available", "has been removed"), "Este vídeo não está disponível."),
+        (("getaddrinfo", "timed out", "urlopen error", "connection", "network is unreachable"),
+         "Não consegui me conectar. Verifique sua internet."),
+        (("no space left",), "Não há espaço suficiente no disco."),
+        (("permission denied",), "Sem permissão para salvar na pasta escolhida."),
+    ]
+    for needles, text in checks:
+        if any(n in m for n in needles):
+            return text
+    message = message.strip()
+    return message if len(message) < 220 else message[:220] + "…"
+
+
+def _last_error(output: str) -> str:
+    errors = [line[6:].strip() for line in output.splitlines() if line.startswith("ERROR:")]
+    return errors[-1] if errors else output.strip().splitlines()[-1] if output.strip() else "Erro desconhecido."
+
+
+# ---------------------------------------------------------------------------
+# Comando
+# ---------------------------------------------------------------------------
+def _base_command(tools: Tools) -> list[str]:
+    return [
+        str(tools.ytdlp),
+        "--js-runtimes", f"quickjs:{tools.quickjs}",
+        "--ffmpeg-location", str(tools.ffmpeg_dir),
+        "--color", "never",
+    ]
+
+
+def _format_args(r: Request) -> list[str]:
+    if r.audio:
+        args = ["-f", "ba/b", "-x", "--audio-format", r.fmt.lower(),
+                "--audio-quality", AUDIO_QUALITIES.get(r.quality, "0")]
+        if r.fmt != "WAV":  # WAV não guarda capa
+            args += ["--embed-thumbnail", "--embed-metadata"]
+        return args
+
+    height = VIDEO_QUALITIES.get(r.quality)
+    res = f"res:{height}" if height else "res"
+    if r.fmt == "MOV":
+        # MOV é usado para edição: prioriza H.264 + AAC, que todo editor abre
+        return ["-S", f"vcodec:h264,{res},fps,acodec:aac", "--merge-output-format", "mov",
+                "--remux-video", "mov", "--embed-metadata"]
+    if r.fmt == "WEBM":
+        return ["-S", f"{res},fps,ext:webm:webm", "--merge-output-format", "webm/mkv", "--embed-metadata"]
+    # MP4: maior qualidade dentro do limite, preferindo H.264 + M4A (abre em qualquer lugar)
+    return ["-S", f"{res},fps,vcodec:h264,ext:mp4:m4a", "--merge-output-format", "mp4",
+            "--remux-video", "mp4", "--embed-metadata"]
+
+
+def build_command(tools: Tools, r: Request) -> list[str]:
+    if r.playlist:
+        output = "%(playlist_title|Playlist)s/%(playlist_index)03d - %(title)s.%(ext)s"
+    else:
+        output = "%(title)s.%(ext)s"
+    return [
+        *_base_command(tools),
+        *_format_args(r),
+        "--yes-playlist" if r.playlist else "--no-playlist",
+        "-P", str(r.folder),
+        "-o", output,
+        # Saída pensada para o app ler: uma linha por atualização, com campos separados por |
+        "--newline", "--progress", "--no-simulate",
+        "--progress-template",
+        "download:@@P %(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|"
+        "%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|"
+        "%(info.playlist_index)s|%(info.n_entries)s|%(info.title)s",
+        "--progress-template", "postprocess:@@S %(progress.status)s|%(progress.postprocessor)s",
+        "--print", "after_move:@@F %(filepath)s",
+        "--", normalize_url(r.url),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Prévia
+# ---------------------------------------------------------------------------
+def _format_duration(seconds) -> str:
+    if not seconds:
+        return ""
+    seconds = int(seconds)
+    h, rest = divmod(seconds, 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _thumbnail_of(info: dict) -> str | None:
+    if info.get("thumbnail"):
+        return info["thumbnail"]
+    thumbs = [t for t in info.get("thumbnails") or [] if t.get("url")]
+    if thumbs:
+        return max(thumbs, key=lambda t: (t.get("width") or 0, t.get("preference") or 0))["url"]
+    for entry in info.get("entries") or []:
+        url = _thumbnail_of(entry)
+        if url:
+            return url
+    return None
+
+
+def fetch_preview(tools: Tools, url: str) -> Preview:
+    url = normalize_url(url)
+    command = [*_base_command(tools), "-J", "--flat-playlist", "--no-playlist", "--no-warnings", "--", url]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=90, stdin=subprocess.DEVNULL, **process_options())
+    except subprocess.TimeoutExpired:
+        raise PreviewError("Demorou demais para ler o link.")
+    if result.returncode != 0:
+        raise PreviewError(friendly_error(_last_error(result.stderr)))
+    info = json.loads(result.stdout)
+
+    channel = info.get("uploader") or info.get("channel") or ""
+    if info.get("_type") == "playlist":
+        count = info.get("playlist_count") or len(info.get("entries") or [])
+        return Preview(
+            title=info.get("title") or "Playlist", subtitle=channel,
+            tag=f"Playlist · {count} vídeos" if count else "Playlist",
+            thumbnail_url=_thumbnail_of(info), is_playlist=True, offers_playlist=False,
+        )
+
+    in_playlist = "list" in _query(url)
+    tag = "Ao vivo" if info.get("is_live") else "Vídeo de uma playlist" if in_playlist else "Vídeo"
+    subtitle = "  ·  ".join(p for p in (channel, _format_duration(info.get("duration"))) if p)
+    return Preview(
+        title=info.get("title") or "Sem título", subtitle=subtitle, tag=tag,
+        thumbnail_url=_thumbnail_of(info), is_playlist=False, offers_playlist=in_playlist,
+    )
+
+
+def fetch_image(url: str) -> Image.Image | None:
+    try:
+        with http_get(url, timeout=15) as response:
+            return Image.open(BytesIO(response.read())).convert("RGB")
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Download
+# ---------------------------------------------------------------------------
+def _number(text: str) -> float | None:
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _parse_progress(text: str) -> Progress:
+    status, done, total, estimate, speed, eta, index, count, title = text.split("|", 8)
+    done, total = _number(done), _number(total) or _number(estimate)
+    fraction = min(done / total, 1.0) if done is not None and total else None
+    if status == "finished":
+        fraction = 1.0
+    index, count = _number(index), _number(count)
+    return Progress(
+        fraction=fraction, speed=_number(speed), eta=_number(eta),
+        index=int(index) if index else None, count=int(count) if count else None,
+        title="" if title == "NA" else title,
+    )
+
+
+class Download:
+    """Roda o yt-dlp em segundo plano e avisa a tela pelo `on_event(tipo, dados)`.
+
+    Tipos: "progress" (Progress), "stage" (texto), "file" (Path) e "finished" (Result).
+    O on_event é chamado a partir de outra thread.
+    """
+
+    def __init__(self, tools: Tools, request: Request, on_event: Callable[[str, object], None]):
+        self.command = build_command(tools, request)
+        self.on_event = on_event
+        self._process: subprocess.Popen | None = None
+        self._cancelled = False
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def cancel(self) -> None:
+        self._cancelled = True
+        self._kill()
+
+    def _kill(self) -> None:
+        process = self._process
+        if not process or process.poll() is not None:
+            return
+        # Mata o yt-dlp e o ffmpeg que ele tiver aberto
+        if IS_WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    def _run(self) -> None:
+        files: list[Path] = []
+        errors: list[str] = []
+        try:
+            self._process = subprocess.Popen(
+                self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace", bufsize=1, **process_options(),
+            )
+        except OSError as error:
+            self.on_event("finished", Result(ok=False, error=f"Não consegui iniciar o yt-dlp: {error}"))
+            return
+        if self._cancelled:
+            self._kill()
+
+        for line in self._process.stdout:
+            line = line.rstrip()
+            if line.startswith("@@P "):
+                try:
+                    self.on_event("progress", _parse_progress(line[4:]))
+                except ValueError:
+                    pass
+            elif line.startswith("@@S "):
+                status, _, name = line[4:].partition("|")
+                if status == "started":
+                    self.on_event("stage", STAGES.get(name, "Finalizando…"))
+            elif line.startswith("@@F "):
+                path = Path(line[4:])
+                files.append(path)
+                self.on_event("file", path)
+            elif line.startswith("ERROR:"):
+                errors.append(line[6:].strip())
+
+        code = self._process.wait()
+        if self._cancelled:
+            result = Result(ok=False, cancelled=True, files=files)
+        elif code == 0 or files:
+            # Numa playlist, alguns vídeos podem falhar e o resto dar certo
+            result = Result(ok=True, failed_items=len(errors), files=files)
+        else:
+            result = Result(ok=False, error=friendly_error(errors[-1]) if errors else "O download falhou.")
+        self.on_event("finished", result)

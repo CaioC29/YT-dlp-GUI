@@ -4,7 +4,7 @@ App com interface gráfica para baixar vídeos e áudios usando o [yt-dlp](https
 
 Esta é a nova versão do [Script_YT-dlp](https://github.com/CaioC29/Script_YT-dlp), que era um script `.bat`.
 
-> 🚧 **Em desenvolvimento.** A interface já existe, mas ainda não baixa nada.
+> 🚧 **Em desenvolvimento.** O app já baixa, mas ainda está em testes e não tem versão pronta para download.
 
 ## Planejado
 

@@ -1,23 +1,34 @@
-"""YT-dlp GUI — protótipo da interface.
+"""YT-dlp GUI — a janela do app.
 
-Por enquanto esta tela NÃO baixa nada: a prévia do vídeo e o progresso são
-simulados, só para vermos o visual e o fluxo antes de ligar o yt-dlp.
+A tela nunca espera o yt-dlp: tudo que demora roda em outra thread e manda
+"eventos" por uma fila (self.events), que a tela lê a cada 100 ms.
 """
 
 import os
+import queue
 import subprocess
 import sys
+import threading
+from datetime import date
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
+
+import settings
+from downloader import (
+    AUDIO_FORMATS, AUDIO_QUALITIES, VIDEO_FORMATS, VIDEO_QUALITIES,
+    Download, Preview, PreviewError, Progress, Request, Result,
+    fetch_image, fetch_preview, is_playlist_only, looks_like_url,
+)
+from tools import Tools, ensure_tools, update_ytdlp
 
 APP_NAME = "YT-dlp GUI"
-APP_VERSION = "2.0"
+APP_VERSION = "2.0 beta"
 
 # ---------------------------------------------------------------------------
-# Cores — mude aqui para trocar o visual do app inteiro
+# Cores: mude aqui para trocar o visual do app inteiro
 # ---------------------------------------------------------------------------
 BG = "#0e0e11"            # fundo da janela
 CARD = "#17171c"          # fundo dos cartões
@@ -29,13 +40,9 @@ MUTED = "#8e8e9a"         # textos secundários
 ACCENT = "#ff4d6d"        # cor de destaque (botão Baixar, seleção, progresso)
 ACCENT_HOVER = "#e63e5c"
 SUCCESS = "#3ddc97"
+ERROR = "#ff8a8a"
 
-VIDEO_FORMATS = ["MP4", "MOV", "WEBM"]
-AUDIO_FORMATS = ["MP3", "M4A", "WAV", "OPUS"]
-VIDEO_QUALITIES = ["Melhor disponível", "2160p (4K)", "1440p", "1080p", "720p", "480p", "360p"]
-AUDIO_QUALITIES = ["Melhor disponível", "320 kbps", "192 kbps", "128 kbps"]
-
-DEFAULT_FOLDER = Path.home() / "Downloads" / "YT-dlp"
+THUMB_SIZE = (128, 72)    # tamanho da miniatura na tela
 
 
 def font_family() -> str:
@@ -58,6 +65,18 @@ def open_folder(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
+def reveal_file(path: Path) -> None:
+    """Abre a pasta já com o arquivo selecionado (quando o sistema permite)."""
+    if not path.exists():
+        open_folder(path.parent)
+    elif sys.platform == "win32":
+        subprocess.Popen(["explorer", "/select,", str(path)])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(path)])
+    else:
+        open_folder(path.parent)
+
+
 def short_path(path: Path) -> str:
     """Troca a pasta do usuário por ~ para o caminho caber na tela."""
     try:
@@ -66,24 +85,48 @@ def short_path(path: Path) -> str:
         return str(path)
 
 
-def placeholder_thumbnail(width: int = 320, height: int = 180) -> Image.Image:
-    """Miniatura de exemplo (gradiente com botão de play), com cantos arredondados."""
-    start, end = (255, 77, 109), (108, 77, 255)
-    img = Image.new("RGB", (width, height))
-    draw = ImageDraw.Draw(img)
-    for x in range(width):
-        t = x / (width - 1)
-        color = tuple(int(s + (e - s) * t) for s, e in zip(start, end))
-        draw.line([(x, 0), (x, height)], fill=color)
+def shorten(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
-    cx, cy, r = width // 2, height // 2, 30
-    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255))
-    draw.polygon([(cx - 9, cy - 14), (cx - 9, cy + 14), (cx + 15, cy)], fill=start)
 
-    mask = Image.new("L", (width, height), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, width - 1, height - 1), radius=20, fill=255)
+def human_speed(bytes_per_second: float | None) -> str:
+    if not bytes_per_second:
+        return ""
+    value = bytes_per_second
+    for unit in ("B/s", "KB/s", "MB/s"):
+        if value < 1024:
+            return f"{value:.0f} {unit}" if unit != "MB/s" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB/s"
+
+
+def human_time(seconds: float | None) -> str:
+    if seconds is None:
+        return ""
+    seconds = int(seconds)
+    h, rest = divmod(seconds, 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+# ---------------------------------------------------------------------------
+# Miniaturas
+# ---------------------------------------------------------------------------
+def _round_corners(img: Image.Image, radius: int = 20) -> Image.Image:
+    mask = Image.new("L", img.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, img.width - 1, img.height - 1), radius=radius, fill=255)
+    img = img.convert("RGBA")
     img.putalpha(mask)
     return img
+
+
+def thumbnail_from(img: Image.Image) -> Image.Image:
+    """Recorta para 16:9 (tira as faixas pretas das miniaturas 4:3) e arredonda os cantos."""
+    return _round_corners(ImageOps.fit(img, (THUMB_SIZE[0] * 2, THUMB_SIZE[1] * 2), Image.LANCZOS))
+
+
+def solid_thumbnail(color: str) -> Image.Image:
+    return _round_corners(Image.new("RGB", (THUMB_SIZE[0] * 2, THUMB_SIZE[1] * 2), color))
 
 
 class App(ctk.CTk):
@@ -101,19 +144,36 @@ class App(ctk.CTk):
         self.f_small = ctk.CTkFont(family=family, size=12)
         self.f_button = ctk.CTkFont(family=family, size=16, weight="bold")
 
-        self.folder = DEFAULT_FOLDER
-        self.progress_value = 0.0
-        self.downloading = False
+        self.settings = settings.load()
+        self.folder = Path(self.settings["folder"])
+        self.tools: Tools | None = None
+        self.events: queue.Queue = queue.Queue()
+
+        self.download: Download | None = None
+        self.saved_files: list[Path] = []
+
+        self.preview_info: Preview | None = None
+        self.preview_url: str | None = None   # link da prévia que está na tela
+        self.preview_seq = 0                  # descarta respostas de prévias antigas
+        self.preview_job: str | None = None
+        self.last_clipboard = ""
 
         root = ctk.CTkFrame(self, fg_color="transparent")
         root.pack(fill="both", expand=True, padx=24, pady=20)
-
         self._build_header(root)
         self._build_link_card(root)
         self._build_options_card(root)
         self._build_download_area(root)
+        self._apply_settings()
 
-    # ------------------------------------------------------------------ helpers
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<FocusIn>", self._on_focus)
+        self.after(100, self._poll_events)
+        self._start_setup()
+
+    # ======================================================================
+    # Construção da tela
+    # ======================================================================
     def _card(self, parent) -> ctk.CTkFrame:
         card = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
         card.pack(fill="x", pady=(0, 14))
@@ -130,16 +190,21 @@ class App(ctk.CTk):
             text_color=TEXT, font=self.f_body,
         )
 
-    def _option_menu(self, parent, values) -> ctk.CTkOptionMenu:
+    def _primary_button(self, parent, text, command, width=130) -> ctk.CTkButton:
+        return ctk.CTkButton(
+            parent, text=text, command=command, width=width, height=40, corner_radius=10,
+            fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#ffffff", font=self.f_label,
+        )
+
+    def _option_menu(self, parent, values, command) -> ctk.CTkOptionMenu:
         return ctk.CTkOptionMenu(
-            parent, values=values, height=40, corner_radius=10,
+            parent, values=values, command=command, height=40, corner_radius=10,
             fg_color=FIELD, button_color=FIELD, button_hover_color=FIELD_HOVER,
             text_color=TEXT, font=self.f_body,
             dropdown_fg_color=CARD, dropdown_hover_color=FIELD_HOVER,
             dropdown_text_color=TEXT, dropdown_font=self.f_body,
         )
 
-    # ------------------------------------------------------------------ seções
     def _build_header(self, parent):
         header = ctk.CTkFrame(parent, fg_color="transparent")
         header.pack(fill="x", pady=(0, 16))
@@ -148,7 +213,7 @@ class App(ctk.CTk):
         self._label(header, APP_NAME, font=self.f_title).grid(row=0, column=0, sticky="w")
         self._label(header, "Baixe vídeos e músicas em poucos cliques", font=self.f_small, color=MUTED,
                     height=18).grid(row=1, column=0, sticky="w")
-        ctk.CTkLabel(header, text=f"v{APP_VERSION} · protótipo", font=self.f_small, text_color=MUTED,
+        ctk.CTkLabel(header, text=f"v{APP_VERSION}", font=self.f_small, text_color=MUTED,
                      fg_color=FIELD, corner_radius=8, height=26, padx=10).grid(row=0, column=1, rowspan=2)
 
     def _build_link_card(self, parent):
@@ -167,21 +232,23 @@ class App(ctk.CTk):
         )
         self.url_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         self.url_entry.bind("<KeyRelease>", lambda _e: self._on_url_changed())
+        self.url_entry.bind("<Return>", lambda _e: self._start_download())
         self._secondary_button(row, "Colar", self._paste).grid(row=0, column=1)
 
         # Prévia do vídeo (aparece depois que um link é colado)
         self.preview = ctk.CTkFrame(card, fg_color=FIELD, corner_radius=12)
         self.preview.grid_columnconfigure(1, weight=1)
-        thumb = ctk.CTkImage(placeholder_thumbnail(), size=(128, 72))
-        ctk.CTkLabel(self.preview, image=thumb, text="").grid(row=0, column=0, rowspan=3, padx=12, pady=12)
-        self.preview_title = self._label(self.preview, "", wraplength=320, justify="left")
+        self.preview_thumb = ctk.CTkLabel(self.preview, text="")
+        self.preview_thumb.grid(row=0, column=0, rowspan=3, padx=12, pady=12)
+        self.preview_title = self._label(self.preview, "", wraplength=330, justify="left")
         self.preview_title.grid(row=0, column=1, sticky="sw", padx=(0, 12), pady=(12, 0))
-        self.preview_meta = self._label(self.preview, "", font=self.f_small, color=MUTED, height=20)
+        self.preview_meta = self._label(self.preview, "", font=self.f_small, color=MUTED,
+                                        wraplength=330, justify="left")
         self.preview_meta.grid(row=1, column=1, sticky="nw", padx=(0, 12))
         self.preview_tag = ctk.CTkLabel(self.preview, text="", font=self.f_small, text_color=ACCENT,
                                         fg_color=CARD, corner_radius=6, height=22, padx=8)
         self.preview_tag.grid(row=2, column=1, sticky="nw", padx=(0, 12), pady=(0, 12))
-        # Só aparece quando o link é de uma playlist
+        # Só aparece quando o link é de um vídeo que está numa playlist
         self.playlist_switch = ctk.CTkSwitch(
             self.preview, text="Baixar a playlist inteira", font=self.f_body, text_color=TEXT,
             progress_color=ACCENT, fg_color=BORDER, button_color=TEXT, button_hover_color="#ffffff",
@@ -197,16 +264,12 @@ class App(ctk.CTk):
             unselected_color=FIELD, unselected_hover_color=FIELD_HOVER, text_color=TEXT, font=self.f_label,
         )
         self.mode.grid(row=1, column=0, columnspan=2, sticky="ew", padx=18)
-        self.mode.set("Vídeo")
 
         self._label(card, "Formato").grid(row=2, column=0, sticky="w", padx=(18, 6), pady=(14, 4))
-        self.quality_label = self._label(card, "Qualidade")
-        self.quality_label.grid(row=2, column=1, sticky="w", padx=(6, 18), pady=(14, 4))
-
-        self.format_menu = self._option_menu(card, VIDEO_FORMATS)
+        self._label(card, "Qualidade").grid(row=2, column=1, sticky="w", padx=(6, 18), pady=(14, 4))
+        self.format_menu = self._option_menu(card, VIDEO_FORMATS, lambda _v: self._save_choices())
         self.format_menu.grid(row=3, column=0, sticky="ew", padx=(18, 6))
-        self.quality_menu = self._option_menu(card, VIDEO_QUALITIES)
-        self.quality_menu.set("1080p")
+        self.quality_menu = self._option_menu(card, list(VIDEO_QUALITIES), lambda _v: self._save_choices())
         self.quality_menu.grid(row=3, column=1, sticky="ew", padx=(6, 18))
 
         folder_row = ctk.CTkFrame(card, fg_color="transparent")
@@ -218,45 +281,156 @@ class App(ctk.CTk):
         folder_field.grid_rowconfigure(0, weight=1)
         folder_field.grid_columnconfigure(1, weight=1)
         self._label(folder_field, "Salvar em", height=20).grid(row=0, column=0, padx=(12, 8))
-        self.folder_label = self._label(folder_field, short_path(self.folder), font=self.f_body, color=MUTED,
-                                        height=20)
+        self.folder_label = self._label(folder_field, "", font=self.f_body, color=MUTED, height=20)
         self.folder_label.grid(row=0, column=1, sticky="ew", padx=(0, 12))
         self._secondary_button(folder_row, "Alterar", self._choose_folder).grid(row=0, column=1)
 
     def _build_download_area(self, parent):
-        # O botão "Baixar" e o painel de progresso ocupam o mesmo lugar
+        # O botão "Baixar" e o painel de status ocupam o mesmo lugar
         self.download_area = ctk.CTkFrame(parent, fg_color="transparent")
         self.download_area.pack(fill="x")
 
         self.download_button = ctk.CTkButton(
-            self.download_area, text="Baixar", command=self._start_fake_download, height=52, corner_radius=12,
+            self.download_area, text="Baixar", command=self._start_download, height=52, corner_radius=12,
             fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#ffffff", font=self.f_button,
         )
+
+        self.status_card = ctk.CTkFrame(self.download_area, fg_color=CARD, corner_radius=16,
+                                        border_width=1, border_color=BORDER)
+        self.status_card.grid_columnconfigure(0, weight=1)
+        self.status_title = self._label(self.status_card, "")
+        self.status_title.grid(row=0, column=0, sticky="w", padx=18, pady=(14, 4))
+        self.status_percent = self._label(self.status_card, "")
+        self.status_percent.grid(row=0, column=1, sticky="e", padx=18, pady=(14, 4))
+        self.status_bar = ctk.CTkProgressBar(self.status_card, height=8, corner_radius=4,
+                                             fg_color=FIELD, progress_color=ACCENT)
+        self.status_bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=18)
+        self.status_detail = self._label(self.status_card, "", font=self.f_small, color=MUTED,
+                                         wraplength=520, justify="left")
+        self.status_detail.grid(row=2, column=0, columnspan=2, sticky="w", padx=18, pady=(6, 14))
+
+        self.status_buttons = ctk.CTkFrame(self.status_card, fg_color="transparent")
+        self.status_buttons.grid(row=3, column=0, columnspan=2, sticky="e", padx=18, pady=(0, 14))
+        self.cancel_button = self._secondary_button(self.status_buttons, "Cancelar", self._cancel_download)
+        self.back_button = self._secondary_button(self.status_buttons, "Voltar", self._hide_status)
+        self.open_button = self._secondary_button(self.status_buttons, "Abrir pasta", self._open_result, width=110)
+        self.retry_button = self._primary_button(self.status_buttons, "Tentar de novo", self._retry)
+        self.another_button = self._primary_button(self.status_buttons, "Baixar outro", self._download_another)
+
+        self.indeterminate = False
+
+    # ======================================================================
+    # Painel de status (preparação e download)
+    # ======================================================================
+    def _show_status(self, title: str, fraction: float | None = None, detail: str | None = None,
+                     color: str = TEXT, bar_color: str = ACCENT, buttons: tuple = ()):
+        """Mostra o painel de status no lugar do botão Baixar.
+
+        fraction=None deixa a barra "andando" (quando não dá para saber o quanto falta).
+        detail=None mantém o texto de detalhe que já estava.
+        """
+        self.status_title.configure(text=title, text_color=color)
+        self.status_bar.configure(progress_color=bar_color)
+        if fraction is None:
+            self.status_percent.configure(text="")
+            if not self.indeterminate:
+                self.status_bar.configure(mode="indeterminate")
+                self.status_bar.start()
+                self.indeterminate = True
+        else:
+            if self.indeterminate:
+                self.status_bar.stop()
+                self.status_bar.configure(mode="determinate")
+                self.indeterminate = False
+            self.status_bar.set(fraction)
+            self.status_percent.configure(text=f"{fraction:.0%}")
+        if detail is not None:
+            self.status_detail.configure(text=detail)
+
+        # Só mexe nos botões se mudaram (evita piscar a cada atualização de progresso)
+        if tuple(self.status_buttons.pack_slaves()) != tuple(buttons):
+            for button in self.status_buttons.pack_slaves():
+                button.pack_forget()
+            for button in buttons:
+                button.pack(side="left", padx=(8, 0))
+            if buttons:
+                self.status_buttons.grid()
+            else:
+                self.status_buttons.grid_remove()
+
+        if not self.status_card.winfo_manager():
+            self.download_button.pack_forget()
+            self.status_card.pack(fill="x")
+
+    def _hide_status(self):
+        if self.indeterminate:
+            self.status_bar.stop()
+            self.status_bar.configure(mode="determinate")
+            self.indeterminate = False
+        self.status_card.pack_forget()
         self.download_button.pack(fill="x")
 
-        self.progress_card = ctk.CTkFrame(self.download_area, fg_color=CARD, corner_radius=16,
-                                          border_width=1, border_color=BORDER)
-        self.progress_card.grid_columnconfigure(0, weight=1)
-        self.progress_title = self._label(self.progress_card, "Baixando…")
-        self.progress_title.grid(row=0, column=0, sticky="w", padx=18, pady=(14, 4))
-        self.progress_percent = self._label(self.progress_card, "0%")
-        self.progress_percent.grid(row=0, column=1, sticky="e", padx=18, pady=(14, 4))
-        self.progress_bar = ctk.CTkProgressBar(self.progress_card, height=8, corner_radius=4,
-                                               fg_color=FIELD, progress_color=ACCENT)
-        self.progress_bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=18)
-        self.progress_detail = self._label(self.progress_card, "", font=self.f_small, color=MUTED, height=20)
-        self.progress_detail.grid(row=2, column=0, columnspan=2, sticky="w", padx=18, pady=(6, 0))
+    # ======================================================================
+    # Eventos vindos das threads
+    # ======================================================================
+    def _emit(self, kind: str, payload=None):
+        self.events.put((kind, payload))
 
-        buttons = ctk.CTkFrame(self.progress_card, fg_color="transparent")
-        buttons.grid(row=3, column=0, columnspan=2, sticky="e", padx=18, pady=(8, 14))
-        self.cancel_button = self._secondary_button(buttons, "Cancelar", self._finish_download)
-        self.open_button = self._secondary_button(buttons, "Abrir pasta", lambda: open_folder(self.folder), width=110)
-        self.new_button = ctk.CTkButton(
-            buttons, text="Novo download", command=self._reset, width=130, height=40, corner_radius=10,
-            fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#ffffff", font=self.f_label,
+    def _poll_events(self):
+        try:
+            while True:
+                kind, payload = self.events.get_nowait()
+                getattr(self, f"_on_{kind}")(payload)
+        except queue.Empty:
+            pass
+        self.after(100, self._poll_events)
+
+    # ======================================================================
+    # Preparação (primeira execução e atualização diária)
+    # ======================================================================
+    def _start_setup(self):
+        self._show_status("Preparando o app…", detail="Verificando os componentes necessários.")
+        threading.Thread(target=self._setup_worker, args=(self.settings["last_update_check"],), daemon=True).start()
+
+    def _setup_worker(self, last_update_check: str):
+        try:
+            tools = ensure_tools(lambda text, fraction: self._emit("setup_progress", (text, fraction)))
+            today = date.today().isoformat()
+            if last_update_check != today:
+                self._emit("setup_progress", ("Verificando atualizações do yt-dlp…", None))
+                if update_ytdlp(tools.ytdlp):
+                    self._emit("update_checked", today)
+            self._emit("setup_done", tools)
+        except Exception as error:
+            self._emit("setup_failed", str(error))
+
+    def _on_setup_progress(self, payload):
+        text, fraction = payload
+        self._show_status(text, fraction, detail="Isso só acontece na primeira vez que o app é aberto.")
+
+    def _on_update_checked(self, today: str):
+        self.settings["last_update_check"] = today
+        settings.save(self.settings)
+
+    def _on_setup_done(self, tools: Tools):
+        self.tools = tools
+        self._hide_status()
+        if self.url_entry.get().strip():
+            self.preview_url = None
+            self._on_url_changed(delay=0)
+        else:
+            self._auto_paste()
+
+    def _on_setup_failed(self, message: str):
+        self._show_status(
+            "Não foi possível preparar o app", 0, color=ERROR, bar_color=ERROR,
+            detail=f"Verifique sua conexão com a internet e tente de novo.\n({message})",
+            buttons=(self.retry_button,),
         )
 
-    # ------------------------------------------------------------------ ações
+    # ======================================================================
+    # Link e prévia
+    # ======================================================================
     def _paste(self):
         try:
             text = self.clipboard_get().strip()
@@ -264,86 +438,231 @@ class App(ctk.CTk):
             return
         self.url_entry.delete(0, "end")
         self.url_entry.insert(0, text)
-        self._on_url_changed()
+        self._on_url_changed(delay=0)
 
-    def _on_url_changed(self):
+    def _auto_paste(self):
+        """Se há um link copiado (e ainda não colado), cola sozinho."""
+        try:
+            text = self.clipboard_get().strip()
+        except Exception:
+            return
+        if text != self.last_clipboard and looks_like_url(text) and not self.url_entry.get().strip():
+            self.last_clipboard = text
+            self._paste()
+
+    def _on_focus(self, event):
+        if event.widget is self and self.tools and not self.download:
+            self._auto_paste()
+
+    def _on_url_changed(self, delay: int = 600):
         url = self.url_entry.get().strip()
-        if not url.startswith("http"):
+        if self.preview_job:
+            self.after_cancel(self.preview_job)
+            self.preview_job = None
+        if not looks_like_url(url):
+            self.preview_url = None
+            self.preview_info = None
+            self.preview_seq += 1
             self.preview.grid_forget()
             return
-        # Protótipo: dados de exemplo. Na versão real vêm do yt-dlp.
-        is_playlist = "list=" in url
-        self.preview_title.configure(text="Título do vídeo aparece aqui (exemplo de prévia)")
-        self.preview_meta.configure(text="Nome do canal  ·  12:34")
-        self.preview_tag.configure(text="Playlist · 24 vídeos" if is_playlist else "Vídeo")
-        if is_playlist:
-            self.playlist_switch.select()
-            self.playlist_switch.grid(row=3, column=0, columnspan=2, sticky="w", padx=12, pady=(0, 12))
-        else:
+        if url != self.preview_url:
+            # Espera a pessoa parar de digitar antes de buscar a prévia
+            self.preview_job = self.after(delay, self._load_preview)
+
+    def _load_preview(self):
+        self.preview_job = None
+        url = self.url_entry.get().strip()
+        self.preview_url = url
+        self.preview_info = None
+        self.preview_seq += 1
+        self._show_preview(solid_thumbnail(FIELD_HOVER), "Carregando a prévia…", "", None)
+        if self.tools:
+            threading.Thread(target=self._preview_worker, args=(self.preview_seq, url), daemon=True).start()
+
+    def _preview_worker(self, seq: int, url: str):
+        try:
+            info = fetch_preview(self.tools, url)
+        except PreviewError as error:
+            self._emit("preview_failed", (seq, str(error)))
+            return
+        except Exception:
+            self._emit("preview_failed", (seq, "Não consegui ler as informações deste link."))
+            return
+        image = fetch_image(info.thumbnail_url) if info.thumbnail_url else None
+        thumb = thumbnail_from(image) if image else solid_thumbnail(FIELD_HOVER)
+        self._emit("preview_loaded", (seq, info, thumb))
+
+    def _on_preview_loaded(self, payload):
+        seq, info, thumb = payload
+        if seq != self.preview_seq:
+            return
+        self.preview_info = info
+        self._show_preview(thumb, info.title, info.subtitle, info.tag)
+        if info.offers_playlist:
             self.playlist_switch.deselect()
-            self.playlist_switch.grid_forget()
+            self.playlist_switch.grid(row=3, column=0, columnspan=2, sticky="w", padx=12, pady=(0, 12))
+
+    def _on_preview_failed(self, payload):
+        seq, message = payload
+        if seq != self.preview_seq:
+            return
+        self._show_preview(solid_thumbnail(FIELD_HOVER), "Não foi possível ler este link", message, None)
+
+    def _show_preview(self, thumb: Image.Image, title: str, meta: str, tag: str | None):
+        self.preview_thumb.configure(image=ctk.CTkImage(thumb, size=THUMB_SIZE))
+        self.preview_title.configure(text=shorten(title, 90))
+        self.preview_meta.configure(text=meta)
+        if tag:
+            self.preview_tag.configure(text=tag)
+            self.preview_tag.grid()
+        else:
+            self.preview_tag.grid_remove()
+        self.playlist_switch.grid_forget()
         self.preview.grid(row=2, column=0, columnspan=2, sticky="ew", padx=18, pady=(0, 16))
 
-    def _on_mode_changed(self, mode: str):
-        formats, qualities, default_quality = (
-            (VIDEO_FORMATS, VIDEO_QUALITIES, "1080p") if mode == "Vídeo"
-            else (AUDIO_FORMATS, AUDIO_QUALITIES, "Melhor disponível")
-        )
+    # ======================================================================
+    # Opções
+    # ======================================================================
+    def _apply_settings(self):
+        mode = self.settings["mode"] if self.settings["mode"] in ("Vídeo", "Áudio") else "Vídeo"
+        self.mode.set(mode)
+        self._fill_menus(mode)
+        self.folder_label.configure(text=short_path(self.folder))
+
+    def _fill_menus(self, mode: str):
+        if mode == "Vídeo":
+            formats, qualities = VIDEO_FORMATS, list(VIDEO_QUALITIES)
+            fmt, quality = self.settings["video_format"], self.settings["video_quality"]
+        else:
+            formats, qualities = AUDIO_FORMATS, list(AUDIO_QUALITIES)
+            fmt, quality = self.settings["audio_format"], self.settings["audio_quality"]
         self.format_menu.configure(values=formats)
-        self.format_menu.set(formats[0])
+        self.format_menu.set(fmt if fmt in formats else formats[0])
         self.quality_menu.configure(values=qualities)
-        self.quality_menu.set(default_quality)
+        self.quality_menu.set(quality if quality in qualities else qualities[0])
+
+    def _on_mode_changed(self, mode: str):
+        self.settings["mode"] = mode
+        self._fill_menus(mode)
+        settings.save(self.settings)
+
+    def _save_choices(self):
+        prefix = "video" if self.mode.get() == "Vídeo" else "audio"
+        self.settings[f"{prefix}_format"] = self.format_menu.get()
+        self.settings[f"{prefix}_quality"] = self.quality_menu.get()
+        settings.save(self.settings)
 
     def _choose_folder(self):
         chosen = filedialog.askdirectory(initialdir=self.folder if self.folder.exists() else Path.home())
         if chosen:
             self.folder = Path(chosen)
             self.folder_label.configure(text=short_path(self.folder))
+            self.settings["folder"] = str(self.folder)
+            settings.save(self.settings)
 
-    # ------------------------------------------------------- download simulado
-    def _start_fake_download(self):
-        self.downloading = True
-        self.progress_value = 0.0
-        self.progress_bar.set(0)
-        self.progress_percent.configure(text="0%")
-        self.progress_bar.configure(progress_color=ACCENT)
-        self.progress_title.configure(text="Baixando…", text_color=TEXT)
-        self.new_button.pack_forget()
-        self.open_button.pack_forget()
-        self.cancel_button.pack(side="left")
-        self.download_button.pack_forget()
-        self.progress_card.pack(fill="x")
-        self._fake_step()
+    # ======================================================================
+    # Download
+    # ======================================================================
+    def _wants_playlist(self, url: str) -> bool:
+        if self.preview_info and self.preview_url == url:
+            if self.preview_info.is_playlist:
+                return True
+            return self.preview_info.offers_playlist and bool(self.playlist_switch.get())
+        return is_playlist_only(url)
 
-    def _fake_step(self):
-        if not self.downloading:
+    def _start_download(self):
+        url = self.url_entry.get().strip()
+        if not self.tools or self.download:
             return
-        self.progress_value = min(1.0, self.progress_value + 0.008)
-        self.progress_bar.set(self.progress_value)
-        self.progress_percent.configure(text=f"{self.progress_value:.0%}")
-        remaining = int((1 - self.progress_value) * 20)
-        self.progress_detail.configure(text=f"5.2 MB/s  ·  0:{remaining:02d} restantes")
-        if self.progress_value >= 1.0:
-            self._finish_download(success=True)
-        else:
-            self.after(40, self._fake_step)
+        if not looks_like_url(url):
+            self.url_entry.configure(border_color=ERROR)
+            self.url_entry.focus()
+            self.after(1500, lambda: self.url_entry.configure(border_color=BORDER))
+            return
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            self._show_status("Não foi possível baixar", 0, color=ERROR, bar_color=ERROR,
+                              detail="Não consegui criar a pasta de destino. Escolha outra em “Alterar”.",
+                              buttons=(self.back_button,))
+            return
 
-    def _finish_download(self, success: bool = False):
-        self.downloading = False
-        self.cancel_button.pack_forget()
-        if success:
-            self.progress_title.configure(text="Concluído ✓", text_color=SUCCESS)
-            self.progress_bar.configure(progress_color=SUCCESS)
-            self.progress_detail.configure(text=f"Salvo em {short_path(self.folder)}")
-        else:
-            self.progress_title.configure(text="Cancelado", text_color=MUTED)
-            self.progress_detail.configure(text="O download foi interrompido.")
-        self.open_button.pack(side="left", padx=(0, 8))
-        self.new_button.pack(side="left")
+        request = Request(
+            url=url, audio=self.mode.get() == "Áudio", fmt=self.format_menu.get(),
+            quality=self.quality_menu.get(), folder=self.folder, playlist=self._wants_playlist(url),
+        )
+        self.saved_files = []
+        self.download = Download(self.tools, request, lambda kind, data: self._emit(f"download_{kind}", data))
+        self._show_status("Iniciando…", None, detail="", buttons=(self.cancel_button,))
+        self.download.start()
 
-    def _reset(self):
-        self.progress_card.pack_forget()
-        self.download_button.pack(fill="x")
+    def _on_download_progress(self, p: Progress):
+        if not self.download:
+            return
+        title = "Baixando…"
+        if p.count and p.count > 1 and p.index:
+            title = f"Baixando {p.index} de {p.count}…"
+        parts = [shorten(p.title, 48), human_speed(p.speed)]
+        if p.eta is not None and p.fraction is not None and p.fraction < 1:
+            parts.append(f"{human_time(p.eta)} restantes")
+        detail = "  ·  ".join(part for part in parts if part)
+        self._show_status(title, p.fraction, detail=detail, buttons=(self.cancel_button,))
+
+    def _on_download_stage(self, text: str):
+        if self.download:
+            self._show_status(text, None, buttons=(self.cancel_button,))
+
+    def _on_download_file(self, path: Path):
+        self.saved_files.append(path)
+
+    def _on_download_finished(self, result: Result):
+        self.download = None
+        if result.cancelled:
+            self._show_status("Cancelado", 0, color=MUTED, detail="O download foi interrompido.",
+                              buttons=(self.back_button,))
+        elif result.ok:
+            files = result.files
+            if len(files) == 1:
+                detail = f"{files[0].name}\nSalvo em {short_path(files[0].parent)}"
+            else:
+                detail = f"{len(files)} arquivos salvos em {short_path(self.folder)}"
+            if result.failed_items:
+                detail += f"\n{result.failed_items} item(ns) não puderam ser baixados."
+            self._show_status("Concluído ✓", 1, color=SUCCESS, bar_color=SUCCESS, detail=detail,
+                              buttons=(self.open_button, self.another_button))
+        else:
+            self._show_status("Não foi possível baixar", 0, color=ERROR, bar_color=ERROR,
+                              detail=result.error, buttons=(self.back_button, self.retry_button))
+
+    def _cancel_download(self):
+        if self.download:
+            self._show_status("Cancelando…", None, buttons=())
+            self.download.cancel()
+
+    def _open_result(self):
+        if len(self.saved_files) == 1:
+            reveal_file(self.saved_files[0])
+        else:
+            open_folder(self.folder)
+
+    def _retry(self):
+        if self.tools:
+            self._start_download()
+        else:
+            self._start_setup()
+
+    def _download_another(self):
+        self._hide_status()
+        self.url_entry.delete(0, "end")
+        self._on_url_changed()
+        self.url_entry.focus()
+
+    def _on_close(self):
+        if self.download:
+            if not messagebox.askyesno("Download em andamento", "Um download está em andamento. Cancelar e sair?"):
+                return
+            self.download.cancel()
+        self.destroy()
 
 
 if __name__ == "__main__":
