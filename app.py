@@ -30,15 +30,16 @@ APP_VERSION = "2.0 beta"
 # ---------------------------------------------------------------------------
 # Cores: mude aqui para trocar o visual do app inteiro
 # ---------------------------------------------------------------------------
-BG = "#0e0e11"            # fundo da janela
-CARD = "#17171c"          # fundo dos cartões
-FIELD = "#212128"         # campos, menus e botões secundários
-FIELD_HOVER = "#2b2b34"
-BORDER = "#2e2e38"
-TEXT = "#f4f4f6"
-MUTED = "#8e8e9a"         # textos secundários
-ACCENT = "#ff4d6d"        # cor de destaque (botão Baixar, seleção, progresso)
-ACCENT_HOVER = "#e63e5c"
+BG = "#0e0f14"            # fundo da janela
+CARD = "#171922"          # fundo dos cartões
+FIELD = "#21242f"         # campos, menus e botões secundários
+FIELD_HOVER = "#2b2f3c"
+BORDER = "#2f3342"
+TEXT = "#f2f3f8"
+MUTED = "#8b90a6"         # textos secundários
+ACCENT = "#5865f2"        # cor de destaque (botão Baixar, seleção, progresso)
+ACCENT_HOVER = "#4752c4"  # o destaque com o mouse em cima (um pouco mais escuro)
+ACCENT_TEXT = "#a3aaff"   # o destaque mais claro, para textos pequenos (lê melhor no fundo escuro)
 SUCCESS = "#3ddc97"
 ERROR = "#ff8a8a"
 
@@ -245,7 +246,7 @@ class App(ctk.CTk):
         self.preview_meta = self._label(self.preview, "", font=self.f_small, color=MUTED,
                                         wraplength=330, justify="left")
         self.preview_meta.grid(row=1, column=1, sticky="nw", padx=(0, 12))
-        self.preview_tag = ctk.CTkLabel(self.preview, text="", font=self.f_small, text_color=ACCENT,
+        self.preview_tag = ctk.CTkLabel(self.preview, text="", font=self.f_small, text_color=ACCENT_TEXT,
                                         fg_color=CARD, corner_radius=6, height=22, padx=8)
         self.preview_tag.grid(row=2, column=1, sticky="nw", padx=(0, 12), pady=(0, 12))
         # Só aparece quando o link é de um vídeo que está numa playlist
