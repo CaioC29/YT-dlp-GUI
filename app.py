@@ -4,11 +4,13 @@ A tela nunca espera o yt-dlp: tudo que demora roda em outra thread e manda
 "eventos" por uma fila (self.events), que a tela lê a cada 100 ms.
 """
 
+import ctypes
 import os
 import queue
 import subprocess
 import sys
 import threading
+import tkinter
 from datetime import date
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -22,7 +24,7 @@ from downloader import (
     Download, Preview, PreviewError, Progress, Request, Result,
     fetch_image, fetch_preview, is_playlist_only, is_unavailable, looks_like_url,
 )
-from tools import Tools, ensure_tools, update_ytdlp
+from tools import APP_ID, Tools, ensure_tools, update_ytdlp
 
 APP_NAME = "YT-dlp GUI"
 APP_VERSION = "2.0 beta"
@@ -44,6 +46,12 @@ SUCCESS = "#3ddc97"
 ERROR = "#ff8a8a"
 
 THUMB_SIZE = (128, 72)    # tamanho da miniatura na tela
+
+
+def asset(name: str) -> Path:
+    """Arquivo da pasta assets (no app empacotado, o PyInstaller a coloca em sys._MEIPASS)."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / "assets" / name
 
 
 def font_family() -> str:
@@ -132,8 +140,12 @@ def solid_thumbnail(color: str) -> Image.Image:
 
 class App(ctk.CTk):
     def __init__(self):
+        if sys.platform == "win32":
+            # Faz a barra de tarefas mostrar o ícone do app, e não o do Python
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         super().__init__(fg_color=BG)
         self.title(APP_NAME)
+        self._set_icon()
         # A altura se ajusta sozinha ao conteúdo; o usuário só muda a largura
         self.minsize(600, 0)
         self.resizable(True, False)
@@ -205,6 +217,17 @@ class App(ctk.CTk):
             dropdown_fg_color=CARD, dropdown_hover_color=FIELD_HOVER,
             dropdown_text_color=TEXT, dropdown_font=self.f_body,
         )
+
+    def _set_icon(self):
+        """Ícone da janela (os arquivos são gerados por assets/gerar_icones.py)."""
+        try:
+            if sys.platform == "win32":
+                self.iconbitmap(str(asset("icon.ico")))
+            else:
+                self._icon = tkinter.PhotoImage(file=str(asset("icon.png")))  # guardado para não sumir
+                self.iconphoto(True, self._icon)
+        except Exception:
+            pass  # sem ícone o app funciona igual
 
     def _build_header(self, parent):
         header = ctk.CTkFrame(parent, fg_color="transparent")

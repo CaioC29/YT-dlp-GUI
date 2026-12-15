@@ -57,6 +57,12 @@ um tutorial no YouTube apontando para ele. Converse com o usuário em português
   Windows, escreve em cp1252. O `--encoding utf-8` em `_base_command` corrige as
   mensagens e o `--print`, mas não o `--progress-template`; por isso os `@@` usam JSON.
 - `settings.py`: JSON em `app_data_dir()/settings.json`.
+- `assets/`: `icon.svg` (desenhado pelo usuário) e os ícones gerados a partir dele por
+  `gerar_icones.py` (`icon.png`, `icon.ico`, `icon.icns`). Rode o script depois de
+  mudar o SVG. Até 48 px, o script usa uma versão própria (fundo `#34333b`, seta a 82%
+  e cantos mais arredondados): no original, o fundo sumia na barra de tarefas escura
+  do Windows. O usuário aprovou. `app.asset()` acha a pasta também no app empacotado
+  (`sys._MEIPASS`).
 
 Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 `python -m venv .venv` e `pip install -r requirements.txt`).
@@ -91,10 +97,11 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 
 ## Próximos passos
 
-1. Teste completo (acima) e correções.
+1. ~~Teste completo e correções~~ (feito em 14/12/2026).
 2. GitHub Actions: compilar com PyInstaller em windows-latest, macos-latest e
-   ubuntu-latest a cada tag `v*` e publicar a Release.
-3. Ícone do app.
+   ubuntu-latest a cada tag `v*` e publicar a Release. Incluir a pasta `assets/`
+   (`--add-data`) e usar `icon.ico`/`icon.icns` como ícone do executável.
+3. ~~Ícone do app~~ (feito em 14/12/2026).
 4. Aviso de nova versão do app (consultar as releases do GitHub).
 5. README com instruções para o aviso do SmartScreen (Windows) e do Gatekeeper (macOS),
    já que o app não é assinado. No antigo Script_YT-dlp, adicionar um link para este repo.
