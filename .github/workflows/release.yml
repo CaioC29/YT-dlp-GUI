@@ -1,0 +1,94 @@
+# Compila o app para Windows, macOS e Linux e publica uma Release no GitHub.
+#
+# Como lançar uma versão nova:
+#   1. Mude APP_VERSION em app.py (ex.: "2.0.0") e faça o commit
+#   2. Crie e envie a tag com o mesmo número:  git tag v2.0.0  e  git push origin v2.0.0
+#   3. Em uns 10 minutos, a Release aparece na página do projeto, com os 3 arquivos
+#
+# Para só testar a compilação, sem publicar nada: aba Actions > "Compilar e publicar"
+# > Run workflow. Os arquivos ficam no fim da página da execução, em "Artifacts".
+
+name: Compilar e publicar
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # necessário para criar a Release
+
+jobs:
+  compilar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arquivo: YT-dlp-GUI-Windows.exe
+          - os: macos-latest       # Macs com chip Apple (M1 em diante)
+            arquivo: YT-dlp-GUI-macOS.zip
+          - os: ubuntu-22.04       # versão mais antiga: o executável roda em mais distribuições
+            arquivo: YT-dlp-GUI-Linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Conferir se a tag bate com APP_VERSION
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          versao="${GITHUB_REF_NAME#v}"
+          if ! grep -q "^APP_VERSION = \"$versao\"" app.py; then
+            echo "::error::A tag $GITHUB_REF_NAME não bate com APP_VERSION em app.py. Mude para APP_VERSION = \"$versao\"."
+            exit 1
+          fi
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Instalar o Tk (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libtk8.6
+
+      - name: Instalar as dependências
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Compilar
+        run: python build.py
+
+      - name: Preparar o arquivo final
+        shell: bash
+        run: |
+          mkdir saida
+          case "$RUNNER_OS" in
+            Windows) cp dist/YT-dlp-GUI.exe "saida/${{ matrix.arquivo }}" ;;
+            # O .app é uma pasta; o ditto compacta mantendo o que o macOS precisa
+            macOS)   ditto -c -k --keepParent dist/YT-dlp-GUI.app "saida/${{ matrix.arquivo }}" ;;
+            Linux)   cp dist/YT-dlp-GUI "saida/${{ matrix.arquivo }}" ;;
+          esac
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.arquivo }}
+          path: saida/*
+
+  publicar:
+    needs: compilar
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: saida
+          merge-multiple: true
+
+      - name: Criar a Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" saida/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "YT-dlp GUI $GITHUB_REF_NAME" \
+            --generate-notes

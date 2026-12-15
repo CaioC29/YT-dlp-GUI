@@ -64,6 +64,15 @@ um tutorial no YouTube apontando para ele. Converse com o usuário em português
   do Windows. O usuário aprovou. `app.asset()` acha a pasta também no app empacotado
   (`sys._MEIPASS`).
 
+- `build.py`: chama o PyInstaller (`--onefile` no Windows e no Linux, `.app` no macOS;
+  ícone e `assets` incluídos). O CustomTkinter já tem hook no
+  pyinstaller-hooks-contrib. O `.exe` tem ~21 MB.
+- `.github/workflows/release.yml`: a cada tag `v*`, compila em windows-latest,
+  macos-latest (só chip Apple) e ubuntu-22.04 (glibc mais antiga, para rodar em mais
+  distribuições) e cria a Release com `gh release create`. Falha se a tag não bater com
+  `APP_VERSION` em `app.py`. Também roda à mão (workflow_dispatch), só gerando os
+  Artifacts, sem Release.
+
 Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 `python -m venv .venv` e `pip install -r requirements.txt`).
 
@@ -98,9 +107,8 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 ## Próximos passos
 
 1. ~~Teste completo e correções~~ (feito em 14/12/2026).
-2. GitHub Actions: compilar com PyInstaller em windows-latest, macos-latest e
-   ubuntu-latest a cada tag `v*` e publicar a Release. Incluir a pasta `assets/`
-   (`--add-data`) e usar `icon.ico`/`icon.icns` como ícone do executável.
+2. GitHub Actions: feito em 14/12/2026 (`build.py` e `release.yml`). O `.exe` foi
+   testado localmente. Ainda falta rodar no GitHub e testar o macOS e o Linux.
 3. ~~Ícone do app~~ (feito em 14/12/2026).
 4. Aviso de nova versão do app (consultar as releases do GitHub).
 5. README com instruções para o aviso do SmartScreen (Windows) e do Gatekeeper (macOS),
