@@ -20,7 +20,7 @@ import settings
 from downloader import (
     AUDIO_FORMATS, AUDIO_QUALITIES, VIDEO_FORMATS, VIDEO_QUALITIES,
     Download, Preview, PreviewError, Progress, Request, Result,
-    fetch_image, fetch_preview, is_playlist_only, looks_like_url,
+    fetch_image, fetch_preview, is_playlist_only, is_unavailable, looks_like_url,
 )
 from tools import Tools, ensure_tools, update_ytdlp
 
@@ -627,9 +627,15 @@ class App(ctk.CTk):
             if len(files) == 1:
                 detail = f"{files[0].name}\nSalvo em {short_path(files[0].parent)}"
             else:
-                detail = f"{len(files)} arquivos salvos em {short_path(self.folder)}"
-            if result.failed_items:
-                detail += f"\n{result.failed_items} item(ns) não puderam ser baixados."
+                detail = f"{len(files)} arquivos salvos em {short_path(self._result_folder())}"
+            failed = len(result.failures)
+            if failed and all(is_unavailable(reason) for reason in result.failures):
+                detail += (f"\n{failed} vídeo está indisponível no YouTube (removido, privado ou bloqueado) e foi pulado."
+                           if failed == 1 else
+                           f"\n{failed} vídeos estão indisponíveis no YouTube (removidos, privados ou bloqueados) e foram pulados.")
+            elif failed:
+                detail += (f"\n1 vídeo não pôde ser baixado: {result.failures[0]}" if failed == 1 else
+                           f"\n{failed} vídeos não puderam ser baixados. Exemplo: {result.failures[-1]}")
             self._show_status("Concluído ✓", 1, color=SUCCESS, bar_color=SUCCESS, detail=detail,
                               buttons=(self.open_button, self.another_button))
         else:
@@ -641,11 +647,16 @@ class App(ctk.CTk):
             self._show_status("Cancelando…", None, buttons=())
             self.download.cancel()
 
+    def _result_folder(self) -> Path:
+        """Pasta onde os arquivos foram salvos (numa playlist, a subpasta com o nome dela)."""
+        folders = {path.parent for path in self.saved_files}
+        return folders.pop() if len(folders) == 1 else self.folder
+
     def _open_result(self):
         if len(self.saved_files) == 1:
             reveal_file(self.saved_files[0])
         else:
-            open_folder(self.folder)
+            open_folder(self._result_folder())
 
     def _retry(self):
         if self.tools:

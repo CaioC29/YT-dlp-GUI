@@ -76,7 +76,7 @@ class Result:
     ok: bool
     cancelled: bool = False
     error: str | None = None
-    failed_items: int = 0
+    failures: list[str] = field(default_factory=list)  # motivo de cada item que falhou (numa playlist)
     files: list[Path] = field(default_factory=list)
 
 
@@ -141,6 +141,11 @@ def friendly_error(message: str) -> str:
     return message if len(message) < 220 else message[:220] + "…"
 
 
+def is_unavailable(message: str) -> bool:
+    """O erro é de um vídeo que o YouTube não entrega para ninguém? (removido, privado...)"""
+    return message in ("Este vídeo não está disponível.", "Este vídeo é privado.")
+
+
 def _last_error(output: str) -> str:
     errors = [line[6:].strip() for line in output.splitlines() if line.startswith("ERROR:")]
     return errors[-1] if errors else output.strip().splitlines()[-1] if output.strip() else "Erro desconhecido."
@@ -155,6 +160,9 @@ def _base_command(tools: Tools) -> list[str]:
         "--js-runtimes", f"deno:{tools.deno}",
         "--ffmpeg-location", str(tools.ffmpeg_dir),
         "--color", "never",
+        # Sem isso, no Windows o yt-dlp.exe escreve as mensagens (como os erros) na
+        # codificação antiga (cp1252) e os acentos chegam quebrados no app
+        "--encoding", "utf-8",
     ]
 
 
@@ -190,15 +198,19 @@ def build_command(tools: Tools, r: Request) -> list[str]:
         "--yes-playlist" if r.playlist else "--no-playlist",
         "-P", str(r.folder),
         "-o", output,
-        # Saída pensada para o app ler: uma linha por atualização, com campos separados por |
-        # (o título fica por último porque pode conter |; o yt-dlp já troca | por ｜ nos nomes de arquivo)
+        # Se o arquivo já existe, baixa de novo e substitui. Sem isso, o yt-dlp reaproveita
+        # o arquivo antigo e regrava a capa nele, o que quebra no OPUS ("Conversion failed")
+        "--force-overwrites",
+        # Saída pensada para o app ler: uma linha por atualização, em JSON.
+        # O "j" no fim de cada campo pede JSON, que escreve acentos como í (só ASCII):
+        # assim nada se perde, seja qual for a codificação do sistema. O progresso tem dois
+        # objetos (o do download e o do vídeo), separados por um Tab.
         "--newline", "--progress", "--no-simulate",
         "--progress-template",
-        "download:@@P %(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|"
-        "%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|"
-        "%(info.playlist_index)s|%(info.n_entries)s|%(progress.filename)s|%(info.title)s",
-        "--progress-template", "postprocess:@@S %(progress.status)s|%(progress.postprocessor)s",
-        "--print", "after_move:@@F %(filepath)s",
+        "download:@@P %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta,filename})j"
+        "\t%(info.{playlist_index,n_entries,title})j",
+        "--progress-template", "postprocess:@@S %(progress.{status,postprocessor})j",
+        "--print", "after_move:@@F %(filepath)j",
         "--", normalize_url(r.url),
     ]
 
@@ -272,25 +284,19 @@ def fetch_image(url: str) -> Image.Image | None:
 # ---------------------------------------------------------------------------
 # Download
 # ---------------------------------------------------------------------------
-def _number(text: str) -> float | None:
-    try:
-        return float(text)
-    except ValueError:
-        return None
-
-
 def _parse_progress(text: str) -> Progress:
-    status, done, total, estimate, speed, eta, index, count, filename, title = text.split("|", 9)
-    done, total = _number(done), _number(total) or _number(estimate)
+    """Lê uma linha @@P: '{dados do download}<Tab>{dados do vídeo}' (campos ausentes não vêm)."""
+    download_text, _, video_text = text.partition("\t")
+    p, video = json.loads(download_text), json.loads(video_text)
+    done = p.get("downloaded_bytes")
+    total = p.get("total_bytes") or p.get("total_bytes_estimate")
     fraction = min(done / total, 1.0) if done is not None and total else None
-    if status == "finished":
+    if p.get("status") == "finished":
         fraction = 1.0
-    index, count = _number(index), _number(count)
     return Progress(
-        fraction=fraction, speed=_number(speed), eta=_number(eta),
-        index=int(index) if index else None, count=int(count) if count else None,
-        title="" if title == "NA" else title,
-        filename="" if filename == "NA" else filename,
+        fraction=fraction, speed=p.get("speed"), eta=p.get("eta"),
+        index=video.get("playlist_index"), count=video.get("n_entries"),
+        title=video.get("title") or "", filename=p.get("filename") or "",
     )
 
 
@@ -372,6 +378,24 @@ class Download:
             except ProcessLookupError:
                 pass
 
+    def _read_line(self, line: str, files: list[Path], errors: list[str]) -> None:
+        """Interpreta uma linha do yt-dlp (veja os @@ em build_command)."""
+        if line.startswith("@@P "):
+            progress = _parse_progress(line[4:])
+            if progress.filename:
+                self._written.add(Path(progress.filename))
+            self.on_event("progress", progress)
+        elif line.startswith("@@S "):
+            stage = json.loads(line[4:])
+            if stage.get("status") == "started":
+                self.on_event("stage", STAGES.get(stage.get("postprocessor"), "Finalizando…"))
+        elif line.startswith("@@F "):
+            path = Path(json.loads(line[4:]))
+            files.append(path)
+            self.on_event("file", path)
+        elif line.startswith("ERROR:"):
+            errors.append(line[6:].strip())
+
     def _run(self) -> None:
         files: list[Path] = []
         errors: list[str] = []
@@ -388,24 +412,10 @@ class Download:
 
         for line in self._process.stdout:
             line = line.rstrip()
-            if line.startswith("@@P "):
-                try:
-                    progress = _parse_progress(line[4:])
-                except ValueError:
-                    continue
-                if progress.filename:
-                    self._written.add(Path(progress.filename))
-                self.on_event("progress", progress)
-            elif line.startswith("@@S "):
-                status, _, name = line[4:].partition("|")
-                if status == "started":
-                    self.on_event("stage", STAGES.get(name, "Finalizando…"))
-            elif line.startswith("@@F "):
-                path = Path(line[4:])
-                files.append(path)
-                self.on_event("file", path)
-            elif line.startswith("ERROR:"):
-                errors.append(line[6:].strip())
+            try:
+                self._read_line(line, files, errors)
+            except (ValueError, TypeError, AttributeError):
+                pass  # linha fora do formato esperado: ignora
 
         code = self._process.wait()
         # Se o arquivo ficou pronto antes de o cancelamento chegar, vale como concluído
@@ -416,7 +426,7 @@ class Download:
             result = Result(ok=False, cancelled=True, files=files)
         elif code == 0 or files:
             # Numa playlist, alguns vídeos podem falhar e o resto dar certo
-            result = Result(ok=True, failed_items=len(errors), files=files)
+            result = Result(ok=True, failures=[friendly_error(e) for e in errors], files=files)
         else:
             result = Result(ok=False, error=friendly_error(errors[-1]) if errors else "O download falhou.")
         self.on_event("finished", result)

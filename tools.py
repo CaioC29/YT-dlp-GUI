@@ -137,9 +137,11 @@ def download_file(url: str, dest: Path, on_progress: Callable[[int, int], None] 
 # Processos
 # ---------------------------------------------------------------------------
 def process_options() -> dict:
-    """Opções para rodar o yt-dlp: sem abrir janela preta e com texto em UTF-8."""
-    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
-    options = {"env": env}
+    """Opções para rodar o yt-dlp sem abrir janela preta.
+
+    (O texto em UTF-8 é garantido pelo `--encoding utf-8` no comando do yt-dlp.)
+    """
+    options = {}
     if IS_WINDOWS:
         options["creationflags"] = subprocess.CREATE_NO_WINDOW
     else:

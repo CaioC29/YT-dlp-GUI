@@ -47,10 +47,15 @@ um tutorial no YouTube apontando para ele. Converse com o usuário em português
 - `downloader.py`: prévia (`yt-dlp -J --flat-playlist --no-playlist`), montagem do
   comando (`build_command`), leitura do progresso e tradução dos erros (`friendly_error`).
   O yt-dlp imprime linhas que o app lê: `@@P` para progresso, `@@S` para etapas de
-  pós-processamento e `@@F` para o arquivo final.
+  pós-processamento e `@@F` para o arquivo final. Os campos vêm em JSON (conversão `j`
+  do modelo de saída), que escreve acentos como `í`: assim nada depende da
+  codificação do sistema. `--force-overwrites`: se o arquivo já existe, baixa de novo
+  (sem isso o yt-dlp reaproveita o arquivo e regrava a capa, o que quebra no OPUS).
 - `tools.py`: caminhos, downloads, extração e `process_options()`. Essa função evita a
-  janela de console no Windows, força UTF-8 e cria um grupo de processos no
-  Mac/Linux para o cancelamento funcionar.
+  janela de console no Windows e cria um grupo de processos no Mac/Linux para o
+  cancelamento funcionar. O `yt-dlp.exe` (PyInstaller) ignora `PYTHONUTF8` e, no
+  Windows, escreve em cp1252. O `--encoding utf-8` em `_base_command` corrige as
+  mensagens e o `--print`, mas não o `--progress-template`; por isso os `@@` usam JSON.
 - `settings.py`: JSON em `app_data_dir()/settings.json`.
 
 Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
@@ -75,7 +80,14 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 - O usuário testou pela janela (14/12/2026) e funcionou tudo: dois MP4 de ~740 MB, um
   MP3 com título cheio de símbolos e um título com "/" (o yt-dlp troca por "⧸"); as
   configurações foram salvas e não sobrou nenhum `.part`.
-- **Ainda não testado:** playlist e título com acento num arquivo real.
+- Playlist testada pelo usuário (14/12/2026), com um link do YouTube Music com 58
+  itens: baixou os 9 disponíveis, na subpasta com o nome da playlist. Os outros 49 estão
+  indisponíveis no YouTube para qualquer cliente (o próprio YouTube avisa "49 unavailable
+  videos are hidden"). Por isso o app agora explica essas falhas como "indisponíveis no
+  YouTube" (`downloader.is_unavailable`), e "Abrir pasta" abre a subpasta da playlist.
+- Título com acento testado pelo usuário: o arquivo saiu certo, mas o nome na tela
+  vinha quebrado ("V��deo"). Corrigido com os `@@` em JSON e testado sem interface com
+  acento, emoji e japonês.
 
 ## Próximos passos
 
