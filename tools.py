@@ -1,9 +1,10 @@
-"""Ferramentas externas: encontra, baixa e atualiza o yt-dlp, o ffmpeg e o QuickJS.
+"""Ferramentas externas: encontra, baixa e atualiza o yt-dlp, o ffmpeg e o Deno.
 
 - yt-dlp: faz o download em si
 - ffmpeg/ffprobe: juntam vídeo e áudio e convertem formatos
-- QuickJS: interpretador de JavaScript que o yt-dlp usa para resolver os
-  "desafios" do YouTube (bem mais leve que o Deno, que é o padrão do yt-dlp)
+- Deno: roda o JavaScript do player do YouTube para resolver o "desafio" que
+  libera o endereço do vídeo. É o recomendado pelo yt-dlp. O QuickJS (2 MB)
+  foi testado antes, mas levava ~8 s por vídeo
 
 Tudo fica numa pasta do próprio app (veja app_data_dir), então o usuário
 não precisa instalar nem organizar nada.
@@ -38,14 +39,14 @@ SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
 Reporter = Callable[[str, float | None], None]
 
 YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
-QUICKJS_URL = "https://github.com/quickjs-ng/quickjs/releases/latest/download/"
+DENO_URL = "https://github.com/denoland/deno/releases/latest/download/"
 
 
 @dataclass
 class Tools:
     ytdlp: Path
     ffmpeg_dir: Path
-    quickjs: Path
+    deno: Path
 
 
 def app_data_dir() -> Path:
@@ -71,8 +72,8 @@ def ytdlp_path() -> Path:
     return bin_dir() / f"yt-dlp{EXE}"
 
 
-def quickjs_path() -> Path:
-    return bin_dir() / f"qjs{EXE}"
+def deno_path() -> Path:
+    return bin_dir() / f"deno{EXE}"
 
 
 def _is_arm() -> bool:
@@ -88,12 +89,14 @@ def _ytdlp_asset() -> str:
     return "yt-dlp_linux_aarch64" if _is_arm() else "yt-dlp_linux"
 
 
-def _quickjs_asset() -> str:
+def _deno_asset() -> str:
+    """Nome do .zip do Deno certo para este sistema."""
+    arch = "aarch64" if _is_arm() else "x86_64"
     if IS_WINDOWS:
-        return "qjs-windows-x86_64.exe"
+        return "deno-x86_64-pc-windows-msvc.zip"
     if IS_MAC:
-        return "qjs-darwin-arm64" if _is_arm() else "qjs-darwin-x86_64"
-    return "qjs-linux-aarch64" if _is_arm() else "qjs-linux-x86_64"
+        return f"deno-{arch}-apple-darwin.zip"
+    return f"deno-{arch}-unknown-linux-gnu.zip"
 
 
 def _ffmpeg_archives() -> list[str]:
@@ -186,27 +189,33 @@ def _extract(archive: Path, dest: Path, wanted: set[str]) -> None:
                         shutil.copyfileobj(src, out)
 
 
-def install_ffmpeg(dest: Path, report: Reporter) -> None:
-    wanted = {f"ffmpeg{EXE}", f"ffprobe{EXE}"}
-    archives = _ffmpeg_archives()
+def _install_from_archives(name: str, archives: list[str], wanted: set[str], dest: Path, report: Reporter) -> None:
+    """Baixa os arquivos compactados, tira deles os executáveis `wanted` e põe em `dest`.
+
+    Extrai primeiro numa pasta temporária: se algo falhar no meio, não fica um
+    executável pela metade na pasta final.
+    """
     with tempfile.TemporaryDirectory(dir=app_data_dir()) as tmp:
+        extracted = Path(tmp) / "extraidos"
+        extracted.mkdir()
         for i, url in enumerate(archives):
             archive = Path(tmp) / PurePosixPath(url).name
 
             def progress(done: int, total: int, i=i) -> None:
                 mb = done / 1_000_000
-                text = f"Baixando o ffmpeg… {mb:.0f} de {total / 1_000_000:.0f} MB" if total else f"Baixando o ffmpeg… {mb:.0f} MB"
+                text = f"Baixando o {name}… {mb:.0f} de {total / 1_000_000:.0f} MB" if total else f"Baixando o {name}… {mb:.0f} MB"
                 report(text, (i + done / total) / len(archives) if total else None)
 
             download_file(url, archive, progress)
-            report("Extraindo o ffmpeg…", None)
-            _extract(archive, dest, wanted)
+            report(f"Extraindo o {name}…", None)
+            _extract(archive, extracted, wanted)
 
-    missing = [name for name in wanted if not (dest / name).exists()]
-    if missing:
-        raise RuntimeError(f"Não encontrei {', '.join(missing)} no arquivo baixado.")
-    for name in wanted:
-        _make_executable(dest / name)
+        missing = [file for file in wanted if not (extracted / file).exists()]
+        if missing:
+            raise RuntimeError(f"Não encontrei {', '.join(missing)} no arquivo baixado.")
+        for file in wanted:
+            _make_executable(extracted / file)
+            (extracted / file).replace(dest / file)
 
 
 # ---------------------------------------------------------------------------
@@ -225,14 +234,14 @@ def ensure_tools(report: Reporter) -> Tools:
     """Garante que todas as ferramentas existem, baixando o que faltar."""
     if not ytdlp_path().exists():
         _install_single("yt-dlp", YTDLP_URL + _ytdlp_asset(), ytdlp_path(), report)
-    if not quickjs_path().exists():
-        _install_single("QuickJS", QUICKJS_URL + _quickjs_asset(), quickjs_path(), report)
+    if not deno_path().exists():
+        _install_from_archives("Deno", [DENO_URL + _deno_asset()], {deno_path().name}, bin_dir(), report)
 
     ffmpeg_dir = find_ffmpeg()
     if ffmpeg_dir is None:
-        install_ffmpeg(bin_dir(), report)
+        _install_from_archives("ffmpeg", _ffmpeg_archives(), {f"ffmpeg{EXE}", f"ffprobe{EXE}"}, bin_dir(), report)
         ffmpeg_dir = bin_dir()
-    return Tools(ytdlp=ytdlp_path(), ffmpeg_dir=ffmpeg_dir, quickjs=quickjs_path())
+    return Tools(ytdlp=ytdlp_path(), ffmpeg_dir=ffmpeg_dir, deno=deno_path())
 
 
 def update_ytdlp(ytdlp: Path) -> bool:

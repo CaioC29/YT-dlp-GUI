@@ -152,7 +152,7 @@ def _last_error(output: str) -> str:
 def _base_command(tools: Tools) -> list[str]:
     return [
         str(tools.ytdlp),
-        "--js-runtimes", f"quickjs:{tools.quickjs}",
+        "--js-runtimes", f"deno:{tools.deno}",
         "--ffmpeg-location", str(tools.ffmpeg_dir),
         "--color", "never",
     ]
@@ -231,7 +231,7 @@ def _thumbnail_of(info: dict) -> str | None:
 def fetch_preview(tools: Tools, url: str) -> Preview:
     url = normalize_url(url)
     # player_skip=js: a prévia só precisa de título, capa e duração, então pulamos o "desafio"
-    # de JavaScript do YouTube (no QuickJS ele leva uns 8 s; sem ele a prévia sai em ~3 s)
+    # de JavaScript do YouTube, o que deixa a prévia alguns segundos mais rápida
     command = [*_base_command(tools), "-J", "--flat-playlist", "--no-playlist", "--no-warnings",
                "--extractor-args", "youtube:player_skip=js", "--", url]
     try:

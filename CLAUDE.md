@@ -30,11 +30,12 @@ um tutorial no YouTube apontando para ele. Converse com o usuário em português
       206 MB).
     - macOS: ffmpeg.martin-riedl.de (`ffmpeg.zip` e `ffprobe.zip` separados, arm64/amd64).
     - Linux: yt-dlp/FFmpeg-Builds `.tar.xz`.
-  - **QuickJS-NG** (~2 MB, github.com/quickjs-ng/quickjs): o YouTube exige um
-    interpretador de JavaScript (EJS) para o yt-dlp funcionar. Ele é passado com
-    `--js-runtimes quickjs:<caminho>`. Foi escolhido no lugar do Deno (~44 MB), que é o
-    recomendado pelo yt-dlp, por ser leve. Precisa ser a versão 0.12 ou mais nova (as
-    anteriores são muito lentas). Se ficar lento na prática, trocar pelo Deno.
+  - **Deno** (`.zip` de ~44 MB, 101 MB descompactado, github.com/denoland/deno): o
+    YouTube exige um interpretador de JavaScript (EJS) para resolver o "desafio" do
+    player. Ele é passado com `--js-runtimes deno:<caminho>`. É o recomendado pelo
+    yt-dlp, que o roda sem permissões (sem acesso a arquivos nem à rede). Antes usávamos
+    o QuickJS-NG (~2 MB), mas ele levava ~7,3 s por vídeo para resolver o desafio, sem
+    cache, contra ~0,7 s do Deno. O usuário decidiu trocar em 14/12/2026.
 - **certifi** para HTTPS: no macOS, o Python empacotado não enxerga os certificados do
   sistema.
 
@@ -55,22 +56,26 @@ um tutorial no YouTube apontando para ele. Converse com o usuário em português
 Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 `python -m venv .venv` e `pip install -r requirements.txt`).
 
-## Estado (10/12/2026)
+## Estado (14/12/2026)
 
 - Testado: download do yt-dlp e `-U`; detecção do ffmpeg do winget; download e extração
   do ffmpeg do gyan.dev (13 s); testes sem rede de `build_command`, `_parse_progress`,
   `friendly_error` e `looks_like_url`; e o visual da tela, com prints.
-- Testado sem interface (com as funções do app), com yt-dlp 2026.12.06 e QuickJS-NG
-  0.18: prévia; downloads em MP4, MOV, WEBM, MP3, M4A, WAV e OPUS; nomes das etapas
-  (batem com `STAGES`; o "Finalizando…" é o `MoveFiles`); e cancelamento (encerra o
-  yt-dlp, o ffmpeg e o qjs, e apaga as sobras). Vídeos de teste:
+- Testado sem interface (com as funções do app), com yt-dlp 2026.12.06 e Deno 2.9.9:
+  download e extração do Deno; prévia; downloads em MP4, MOV, WEBM, MP3, M4A, WAV e
+  OPUS (~5 s cada para um vídeo de 19 s); nomes das etapas (batem com `STAGES`; o
+  "Finalizando…" é o `MoveFiles`); e cancelamento (encerra o yt-dlp, o ffmpeg e o
+  Deno, e apaga as sobras). Vídeos de teste:
   `https://www.youtube.com/watch?v=jNQXAC9IVRw` (19 s) e `aqz-KE-bpKQ` (10 min, para
   cancelar). O sistema de permissões só deixa rodar quando o usuário pede explicitamente.
-- **O QuickJS leva ~8 s por vídeo** para resolver o desafio do YouTube, sem cache entre
-  execuções. Por isso a prévia usa `--extractor-args youtube:player_skip=js`
-  (10 s → 2,7 s, mesmos dados). No download não dá para pular.
-- **Ainda não testado:** playlist, título com acento num arquivo real e o fluxo pela
-  janela (clicando).
+- A prévia usa `--extractor-args youtube:player_skip=js`: ela só precisa de título,
+  capa e duração, então pula o desafio (~2,7 s em vez de ~4 s). No download não dá
+  para pular.
+- O Deno não é atualizado pelo app (o yt-dlp exige Deno 2.0 ou mais novo).
+- O usuário testou pela janela (14/12/2026) e funcionou tudo: dois MP4 de ~740 MB, um
+  MP3 com título cheio de símbolos e um título com "/" (o yt-dlp troca por "⧸"); as
+  configurações foram salvas e não sobrou nenhum `.part`.
+- **Ainda não testado:** playlist e título com acento num arquivo real.
 
 ## Próximos passos
 
