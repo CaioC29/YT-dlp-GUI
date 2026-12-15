@@ -4,6 +4,7 @@
 #   1. Mude APP_VERSION em app.py (ex.: "2.0.0") e faça o commit
 #   2. Crie e envie a tag com o mesmo número:  git tag v2.0.0  e  git push origin v2.0.0
 #   3. Em uns 10 minutos, a Release aparece na página do projeto, com os 3 arquivos
+#      (tags com hífen, como v2.0.0-beta.1, saem marcadas como "Pre-release")
 #
 # Para só testar a compilação, sem publicar nada: aba Actions > "Compilar e publicar"
 # > Run workflow. Os arquivos ficam no fim da página da execução, em "Artifacts".
@@ -88,7 +89,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Versões com hífen (v2.0.0-beta.1, v2.1.0-rc.1...) saem como "Pre-release"
+          extra=""
+          case "$GITHUB_REF_NAME" in *-*) extra="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" saida/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "YT-dlp GUI $GITHUB_REF_NAME" \
-            --generate-notes
+            --generate-notes $extra

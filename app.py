@@ -27,7 +27,7 @@ from downloader import (
 from tools import APP_ID, Tools, ensure_tools, update_ytdlp
 
 APP_NAME = "YT-dlp GUI"
-APP_VERSION = "2.0 beta"
+APP_VERSION = "2.0.0-beta.1"  # precisa bater com a tag da Release (v2.0.0-beta.1)
 
 # ---------------------------------------------------------------------------
 # Cores: mude aqui para trocar o visual do app inteiro

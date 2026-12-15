@@ -107,8 +107,10 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 ## Próximos passos
 
 1. ~~Teste completo e correções~~ (feito em 14/12/2026).
-2. GitHub Actions: feito em 14/12/2026 (`build.py` e `release.yml`). O `.exe` foi
-   testado localmente. Ainda falta rodar no GitHub e testar o macOS e o Linux.
+2. ~~GitHub Actions~~: feito em 14/12/2026 (`build.py` e `release.yml`). A primeira
+   execução manual passou nos três sistemas. Primeira Release: `v2.0.0-beta.1`, como
+   pre-release (tags com hífen saem assim). O `.exe` foi testado. O usuário vai testar
+   o macOS no Mac dele e um amigo vai testar o Linux; depois disso, lançar a `2.0.0`.
 3. ~~Ícone do app~~ (feito em 14/12/2026).
 4. Aviso de nova versão do app (consultar as releases do GitHub).
 5. README com instruções para o aviso do SmartScreen (Windows) e do Gatekeeper (macOS),
