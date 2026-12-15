@@ -16,7 +16,34 @@
 
 App com interface gráfica para o [yt-dlp](https://github.com/yt-dlp/yt-dlp). É a nova versão do [Script_YT-dlp](https://github.com/CaioC29/Script_YT-dlp), que era um script `.bat`.
 
-> 🚧 **Em desenvolvimento.** O app já funciona, mas ainda não tem uma versão pronta para baixar. Por enquanto, dá para rodar a partir do código (veja abaixo).
+> 🧪 **Versão de teste (beta).** O app já funciona no Windows; as versões para macOS e Linux ainda estão sendo testadas. Se encontrar algum problema, [abra uma issue](https://github.com/CaioC29/YT-dlp-GUI/issues).
+
+## Download
+
+Baixe a versão mais recente na página de **[Releases](https://github.com/CaioC29/YT-dlp-GUI/releases)**, em "Assets":
+
+| Sistema | Arquivo |
+|---|---|
+| Windows 10 ou 11 | `YT-dlp-GUI-Windows.exe` |
+| macOS (Macs com chip Apple, M1 em diante) | `YT-dlp-GUI-macOS.zip` |
+| Linux | `YT-dlp-GUI-Linux` |
+
+Não precisa instalar: é só abrir. Na primeira vez, o app baixa sozinho o que precisa, então demora um pouco mais.
+
+### Avisos ao abrir pela primeira vez
+
+O app é gratuito e não tem a "assinatura digital" paga da Microsoft e da Apple, então o sistema avisa que não conhece o programa. Isso é normal; para abrir:
+
+**Windows:** se aparecer *"O Windows protegeu o computador"*, clique em **Mais informações** e depois em **Executar assim mesmo**.
+
+**macOS:**
+1. Descompacte o `.zip` (dois cliques) e arraste o **YT-dlp-GUI** para a pasta **Aplicativos**.
+2. Abra o app. Vai aparecer um aviso de que ele não pode ser aberto; clique em **OK** (ou **Concluído**).
+3. Abra **Ajustes do Sistema → Privacidade e Segurança**, role até o fim e clique em **Abrir Mesmo Assim** ao lado do YT-dlp-GUI. Confirme com sua senha.
+
+Isso só é preciso na primeira vez. Se o macOS disser que o app *"está danificado"*, abra o **Terminal** e rode `xattr -cr /Applications/YT-dlp-GUI.app`.
+
+**Linux:** o arquivo precisa de permissão para rodar. No terminal, na pasta do arquivo, rode `chmod +x YT-dlp-GUI-Linux` e depois `./YT-dlp-GUI-Linux` (ou, nas propriedades do arquivo, marque *"Permitir executar como programa"*).
 
 ## Recursos
 

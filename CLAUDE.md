@@ -114,4 +114,9 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 3. ~~Ícone do app~~ (feito em 14/12/2026).
 4. Aviso de nova versão do app (consultar as releases do GitHub).
 5. README com instruções para o aviso do SmartScreen (Windows) e do Gatekeeper (macOS),
-   já que o app não é assinado. No antigo Script_YT-dlp, adicionar um link para este repo.
+   já que o app não é assinado: feito em 14/12/2026. No macOS 15+, o "botão direito →
+   Abrir" não libera mais o app: é preciso ir em Ajustes do Sistema → Privacidade e
+   Segurança → "Abrir Mesmo Assim". Conferir as instruções com os testes no Mac e no
+   Linux. Falta, no antigo Script_YT-dlp, adicionar um link para este repo.
+6. Quando a `2.0.0` (não-beta) sair, o README pode apontar direto para
+   `releases/latest/download/<arquivo>` (o "latest" ignora pre-releases).
