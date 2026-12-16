@@ -136,6 +136,22 @@ def download_file(url: str, dest: Path, on_progress: Callable[[int, int], None] 
 # ---------------------------------------------------------------------------
 # Processos
 # ---------------------------------------------------------------------------
+def restore_library_path() -> None:
+    """No Linux empacotado, devolve o LD_LIBRARY_PATH original do sistema.
+
+    O PyInstaller aponta essa variável para as bibliotecas de dentro do app. Sem desfazer
+    isso, os programas que o app abre (ffmpeg, navegador, gerenciador de arquivos)
+    carregariam essas bibliotecas no lugar das do sistema e poderiam falhar.
+    """
+    if not sys.platform.startswith("linux") or not getattr(sys, "frozen", False):
+        return
+    original = os.environ.get("LD_LIBRARY_PATH_ORIG")
+    if original:
+        os.environ["LD_LIBRARY_PATH"] = original
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+
+
 def process_options() -> dict:
     """Opções para rodar o yt-dlp sem abrir janela preta.
 

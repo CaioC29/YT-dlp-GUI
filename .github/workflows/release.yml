@@ -1,7 +1,8 @@
 # Compila o app para Windows, macOS e Linux e publica uma Release no GitHub.
 #
 # Como lançar uma versão nova:
-#   1. Mude APP_VERSION em app.py (ex.: "2.0.0") e faça o commit
+#   1. Mude APP_VERSION em app.py (ex.: "2.0.0"), escreva a seção "## 2.0.0" no
+#      CHANGELOG.md (ela vira o texto da Release) e faça o commit
 #   2. Crie e envie a tag com o mesmo número:  git tag v2.0.0  e  git push origin v2.0.0
 #   3. Em uns 10 minutos, a Release aparece na página do projeto, com os 3 arquivos
 #      (tags com hífen, como v2.0.0-beta.1, saem marcadas como "Pre-release")
@@ -20,7 +21,27 @@ permissions:
   contents: write  # necessário para criar a Release
 
 jobs:
+  # Para logo no começo se faltar algo, antes de compilar
+  conferir:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Conferir APP_VERSION e CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          versao="${GITHUB_REF_NAME#v}"
+          if ! grep -qF "APP_VERSION = \"$versao\"" app.py; then
+            echo "::error::A tag $GITHUB_REF_NAME não bate com APP_VERSION em app.py. Mude para APP_VERSION = \"$versao\"."
+            exit 1
+          fi
+          if ! python3 .github/notas_da_versao.py "$versao"; then
+            echo "::error::Escreva a seção '## $versao' no CHANGELOG.md."
+            exit 1
+          fi
+
   compilar:
+    needs: conferir
     strategy:
       fail-fast: false
       matrix:
@@ -34,16 +55,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-
-      - name: Conferir se a tag bate com APP_VERSION
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: |
-          versao="${GITHUB_REF_NAME#v}"
-          if ! grep -q "^APP_VERSION = \"$versao\"" app.py; then
-            echo "::error::A tag $GITHUB_REF_NAME não bate com APP_VERSION em app.py. Mude para APP_VERSION = \"$versao\"."
-            exit 1
-          fi
 
       - uses: actions/setup-python@v7
         with:
@@ -80,6 +91,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           path: saida
@@ -92,7 +105,8 @@ jobs:
           # Versões com hífen (v2.0.0-beta.1, v2.1.0-rc.1...) saem como "Pre-release"
           extra=""
           case "$GITHUB_REF_NAME" in *-*) extra="--prerelease" ;; esac
+          python3 .github/notas_da_versao.py "${GITHUB_REF_NAME#v}" > notas.md
           gh release create "$GITHUB_REF_NAME" saida/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "YT-dlp GUI $GITHUB_REF_NAME" \
-            --generate-notes $extra
+            --notes-file notas.md $extra

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import tkinter
+import webbrowser
 from datetime import date
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -24,10 +25,11 @@ from downloader import (
     Download, Preview, PreviewError, Progress, Request, Result,
     fetch_image, fetch_preview, is_playlist_only, is_unavailable, looks_like_url, may_exceed_1080p,
 )
-from tools import APP_ID, Tools, ensure_tools, update_ytdlp
+from tools import APP_ID, Tools, ensure_tools, restore_library_path, update_ytdlp
+from updates import RELEASE_PAGE, check_for_update
 
 APP_NAME = "YT-dlp GUI"
-APP_VERSION = "2.0.0-beta.1"  # precisa bater com a tag da Release (v2.0.0-beta.1)
+APP_VERSION = "2.0.0-beta.2"  # precisa bater com a tag da Release e com o CHANGELOG.md
 
 # ---------------------------------------------------------------------------
 # Cores: mude aqui para trocar o visual do app inteiro
@@ -183,6 +185,7 @@ class App(ctk.CTk):
         self.bind("<FocusIn>", self._on_focus)
         self.after(100, self._poll_events)
         self._start_setup()
+        threading.Thread(target=self._update_worker, daemon=True).start()
 
     # ======================================================================
     # Construção da tela
@@ -232,6 +235,7 @@ class App(ctk.CTk):
     def _build_header(self, parent):
         header = ctk.CTkFrame(parent, fg_color="transparent")
         header.pack(fill="x", pady=(0, 16))
+        self.header = header
         header.grid_columnconfigure(0, weight=1)
 
         self._label(header, APP_NAME, font=self.f_title).grid(row=0, column=0, sticky="w")
@@ -239,6 +243,15 @@ class App(ctk.CTk):
                     height=18).grid(row=1, column=0, sticky="w")
         ctk.CTkLabel(header, text=f"v{APP_VERSION}", font=self.f_small, text_color=MUTED,
                      fg_color=FIELD, corner_radius=8, height=26, padx=10).grid(row=0, column=1, rowspan=2)
+
+        # Faixa de nova versão: fica escondida até _on_update_found
+        self.update_banner = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=12,
+                                          border_width=1, border_color=ACCENT)
+        self.update_banner.grid_columnconfigure(0, weight=1)
+        self.update_label = self._label(self.update_banner, "")
+        self.update_label.grid(row=0, column=0, sticky="w", padx=(18, 8), pady=10)
+        self.update_button = self._primary_button(self.update_banner, "Baixar nova versão", None)
+        self.update_button.grid(row=0, column=1, padx=(0, 10), pady=10)
 
     def _build_link_card(self, parent):
         card = self._card(parent)
@@ -456,6 +469,19 @@ class App(ctk.CTk):
             detail=f"Verifique sua conexão com a internet e tente de novo.\n({message})",
             buttons=(self.retry_button,),
         )
+
+    # ======================================================================
+    # Aviso de nova versão
+    # ======================================================================
+    def _update_worker(self):
+        tag = check_for_update(APP_VERSION)
+        if tag:
+            self._emit("update_found", tag)
+
+    def _on_update_found(self, tag: str):
+        self.update_label.configure(text=f"Saiu a versão {tag.removeprefix('v')}")
+        self.update_button.configure(command=lambda: webbrowser.open(RELEASE_PAGE + tag))
+        self.update_banner.pack(fill="x", pady=(0, 14), after=self.header)
 
     # ======================================================================
     # Link e prévia
@@ -717,5 +743,6 @@ class App(ctk.CTk):
 
 
 if __name__ == "__main__":
+    restore_library_path()
     ctk.set_appearance_mode("dark")
     App().mainloop()

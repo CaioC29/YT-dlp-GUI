@@ -53,9 +53,16 @@ um tutorial no YouTube apontando para ele. Converse com o usuário em português
   (sem isso o yt-dlp reaproveita o arquivo e regrava a capa, o que quebra no OPUS).
 - `tools.py`: caminhos, downloads, extração e `process_options()`. Essa função evita a
   janela de console no Windows e cria um grupo de processos no Mac/Linux para o
-  cancelamento funcionar. O `yt-dlp.exe` (PyInstaller) ignora `PYTHONUTF8` e, no
+  cancelamento funcionar. `restore_library_path()` desfaz o `LD_LIBRARY_PATH` que o
+  PyInstaller muda no Linux (ainda não testado num Linux de verdade). O `yt-dlp.exe` (PyInstaller) ignora `PYTHONUTF8` e, no
   Windows, escreve em cp1252. O `--encoding utf-8` em `_base_command` corrige as
   mensagens e o `--print`, mas não o `--progress-template`; por isso os `@@` usam JSON.
+- `updates.py`: aviso de nova versão. A cada abertura, consulta as Releases pela API do
+  GitHub e, se houver uma mais nova, mostra uma faixa com um botão que abre a página da
+  Release (não se atualiza sozinho). Só quem usa beta é avisado de betas. Sem internet,
+  não mostra nada. A `beta.1` não tem esse aviso.
+- `CHANGELOG.md`: novidades por versão, escritas para quem usa o app. O
+  `.github/notas_da_versao.py` extrai a seção da versão, que vira o texto da Release.
 - `settings.py`: JSON em `app_data_dir()/settings.json`.
 - `assets/`: `icon.svg` (desenhado pelo usuário) e os ícones gerados a partir dele por
   `gerar_icones.py` (`icon.png`, `icon.ico`, `icon.icns`). Rode o script depois de
@@ -69,8 +76,8 @@ um tutorial no YouTube apontando para ele. Converse com o usuário em português
   pyinstaller-hooks-contrib. O `.exe` tem ~21 MB.
 - `.github/workflows/release.yml`: a cada tag `v*`, compila em windows-latest,
   macos-latest (só chip Apple) e ubuntu-22.04 (glibc mais antiga, para rodar em mais
-  distribuições) e cria a Release com `gh release create`. Falha se a tag não bater com
-  `APP_VERSION` em `app.py`. Também roda à mão (workflow_dispatch), só gerando os
+  distribuições) e cria a Release com `gh release create`. Falha, antes de compilar, se a
+  tag não bater com `APP_VERSION` em `app.py` ou se faltar a seção no `CHANGELOG.md`. Também roda à mão (workflow_dispatch), só gerando os
   Artifacts, sem Release.
 
 Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
@@ -117,7 +124,7 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
    pre-release (tags com hífen saem assim). O `.exe` foi testado. O usuário vai testar
    o macOS no Mac dele e um amigo vai testar o Linux; depois disso, lançar a `2.0.0`.
 3. ~~Ícone do app~~ (feito em 14/12/2026).
-4. Aviso de nova versão do app (consultar as releases do GitHub).
+4. ~~Aviso de nova versão do app~~ (feito em 15/12/2026, entra na `2.0.0-beta.2`).
 5. README com instruções para o aviso do SmartScreen (Windows) e do Gatekeeper (macOS),
    já que o app não é assinado: feito em 14/12/2026. No macOS 15+, o "botão direito →
    Abrir" não libera mais o app: é preciso ir em Ajustes do Sistema → Privacidade e

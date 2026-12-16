@@ -28,6 +28,8 @@ Baixe a versão mais recente na página de **[Releases](https://github.com/CaioC
 | macOS (Macs com chip Apple, M1 em diante) | `YT-dlp-GUI-macOS.zip` |
 | Linux | `YT-dlp-GUI-Linux` |
 
+As novidades de cada versão estão no [CHANGELOG](CHANGELOG.md).
+
 Não precisa instalar: é só abrir. Na primeira vez, o app baixa sozinho o que precisa, então demora um pouco mais.
 
 ### Avisos ao abrir pela primeira vez
@@ -54,6 +56,7 @@ Isso só é preciso na primeira vez. Se o macOS disser que o app *"está danific
 - Barra de progresso, botão de cancelar e atalho para abrir a pasta ao terminar
 - Cola sozinho o link que você copiou
 - Lembra suas escolhas (formato, qualidade, pasta) para a próxima vez
+- Avisa quando sai uma versão nova do app
 
 Na primeira vez que é aberto, o app baixa sozinho o que precisa (yt-dlp, ffmpeg e Deno) e, depois disso, mantém o yt-dlp atualizado. Não precisa instalar nada.
 
