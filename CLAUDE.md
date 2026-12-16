@@ -103,6 +103,11 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
 - Título com acento testado pelo usuário: o arquivo saiu certo, mas o nome na tela
   vinha quebrado ("V��deo"). Corrigido com os `@@` em JSON e testado sem interface com
   acento, emoji e japonês.
+- Testado pelo usuário no Mac (15/12/2026, `v2.0.0-beta.1`): o app abriu e baixou um
+  MP4, mas o QuickTime tocou só o áudio. Causa: acima de 1080p o YouTube costuma ter só
+  VP9/AV1, sem H.264 (vídeo do teste: `8AB-Yu6yB_w`, 1440p). O usuário preferiu avisar
+  na tela (`downloader.may_exceed_1080p` e `App._update_quality_hint`) a limitar o
+  "Melhor disponível" ao H.264 ou converter depois de baixar.
 
 ## Próximos passos
 

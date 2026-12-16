@@ -22,7 +22,7 @@ import settings
 from downloader import (
     AUDIO_FORMATS, AUDIO_QUALITIES, VIDEO_FORMATS, VIDEO_QUALITIES,
     Download, Preview, PreviewError, Progress, Request, Result,
-    fetch_image, fetch_preview, is_playlist_only, is_unavailable, looks_like_url,
+    fetch_image, fetch_preview, is_playlist_only, is_unavailable, looks_like_url, may_exceed_1080p,
 )
 from tools import APP_ID, Tools, ensure_tools, update_ytdlp
 
@@ -296,8 +296,13 @@ class App(ctk.CTk):
         self.quality_menu = self._option_menu(card, list(VIDEO_QUALITIES), lambda _v: self._save_choices())
         self.quality_menu.grid(row=3, column=1, sticky="ew", padx=(6, 18))
 
+        # Só aparece em algumas escolhas (veja _update_quality_hint)
+        self.quality_hint = self._label(
+            card, "Acima de 1080p, o vídeo pode não abrir no QuickTime (Mac). Use o VLC ou escolha 1080p.",
+            font=self.f_small, color=MUTED, height=18, wraplength=500, justify="left")
+
         folder_row = ctk.CTkFrame(card, fg_color="transparent")
-        folder_row.grid(row=4, column=0, columnspan=2, sticky="ew", padx=18, pady=(14, 16))
+        folder_row.grid(row=5, column=0, columnspan=2, sticky="ew", padx=18, pady=(14, 16))
         folder_row.grid_columnconfigure(0, weight=1)
         folder_field = ctk.CTkFrame(folder_row, fg_color=FIELD, corner_radius=10, height=40)
         folder_field.grid(row=0, column=0, sticky="ew", padx=(0, 8))
@@ -564,6 +569,14 @@ class App(ctk.CTk):
         self.format_menu.set(fmt if fmt in formats else formats[0])
         self.quality_menu.configure(values=qualities)
         self.quality_menu.set(quality if quality in qualities else qualities[0])
+        self._update_quality_hint()
+
+    def _update_quality_hint(self):
+        """Mostra o aviso do QuickTime quando a escolha pode passar de 1080p."""
+        if self.mode.get() == "Vídeo" and may_exceed_1080p(self.format_menu.get(), self.quality_menu.get()):
+            self.quality_hint.grid(row=4, column=0, columnspan=2, sticky="w", padx=18, pady=(8, 0))
+        else:
+            self.quality_hint.grid_forget()
 
     def _on_mode_changed(self, mode: str):
         self.settings["mode"] = mode
@@ -575,6 +588,7 @@ class App(ctk.CTk):
         self.settings[f"{prefix}_format"] = self.format_menu.get()
         self.settings[f"{prefix}_quality"] = self.quality_menu.get()
         settings.save(self.settings)
+        self._update_quality_hint()
 
     def _choose_folder(self):
         chosen = filedialog.askdirectory(initialdir=self.folder if self.folder.exists() else Path.home())

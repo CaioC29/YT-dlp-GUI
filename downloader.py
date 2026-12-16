@@ -26,6 +26,19 @@ VIDEO_QUALITIES = {
 }
 AUDIO_QUALITIES = {"Melhor disponível": "0", "320 kbps": "320K", "192 kbps": "192K", "128 kbps": "128K"}
 
+
+
+def may_exceed_1080p(fmt: str, quality: str) -> bool:
+    """Esta escolha pode baixar um MP4 acima de 1080p?
+
+    Até 1080p o YouTube oferece H.264, que abre em qualquer player. Acima disso, costuma
+    ter só VP9 e AV1, que o QuickTime (Mac) não mostra: toca só o áudio. O MOV não entra
+    aqui porque já dá preferência ao H.264 (veja _format_args).
+    """
+    height = VIDEO_QUALITIES.get(quality)  # None = melhor disponível
+    return fmt == "MP4" and (height is None or height > 1080)
+
+
 # Etapas que acontecem depois do download (nomes internos do yt-dlp)
 STAGES = {
     "Merger": "Juntando vídeo e áudio…",
