@@ -6,6 +6,19 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o app.
 -->
 
+## 2.0.0-beta.3
+
+### Melhorias
+
+- Downloads do YouTube em MP4 e MOV bem mais rápidos: o app agora baixa o vídeo em 4 partes ao mesmo tempo. Nos nossos testes, um vídeo de 9 minutos em 1080p, que levava de 23 a 33 segundos, agora leva cerca de 13.
+- Os arquivos temporários do download não aparecem mais na sua pasta: só o arquivo pronto.
+- Mensagens de erro mais claras quando o vídeo não está disponível ou quando não dá para salvar na pasta escolhida.
+
+### Correções
+
+- Baixar o mesmo vídeo em outro formato podia apagar o arquivo anterior (por exemplo, o MP4 sumia ao baixar o MOV). Agora cada formato fica na pasta.
+- Cancelar um download deixava cerca de 30 MB de arquivos do yt-dlp na pasta temporária do sistema. Agora o app apaga tudo.
+
 ## 2.0.0-beta.2
 
 ### Novidades

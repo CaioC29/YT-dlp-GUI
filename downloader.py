@@ -1,13 +1,14 @@
 """Conversa com o yt-dlp: lê as informações do link (prévia) e faz o download."""
 
+import ctypes
 import json
 import os
-import re
 import signal
 import subprocess
 import threading
 import time
 import urllib.parse
+import uuid
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
@@ -15,7 +16,8 @@ from typing import Callable
 
 from PIL import Image
 
-from tools import IS_WINDOWS, Tools, http_get, process_options
+from tools import (IS_WINDOWS, Tools, http_get, private_temp, process_options, remove_folder,
+                   remove_old_folders)
 
 # Opções que aparecem na tela -> valor usado no yt-dlp
 VIDEO_FORMATS = ["MP4", "MOV", "WEBM"]
@@ -81,7 +83,6 @@ class Progress:
     index: int | None       # posição na playlist
     count: int | None       # total da playlist
     title: str
-    filename: str = ""      # arquivo que o yt-dlp está escrevendo (para limpar se cancelar)
 
 
 @dataclass
@@ -119,6 +120,11 @@ def _query(url: str) -> dict:
     return urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
 
 
+def _is_youtube(url: str) -> bool:
+    host = (urllib.parse.urlparse(normalize_url(url)).hostname or "").lower()
+    return host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+
+
 def is_playlist_only(url: str) -> bool:
     """Link de playlist sem um vídeo específico (ex.: youtube.com/playlist?list=...)."""
     q = _query(url)
@@ -140,7 +146,7 @@ def friendly_error(message: str) -> str:
         (("members-only", "join this channel"), "Este vídeo é exclusivo para membros do canal."),
         (("premieres in", "live event will begin"), "Esta transmissão ainda não começou."),
         (("requested format is not available",), "Este formato ou qualidade não está disponível para este vídeo."),
-        (("video unavailable", "is not available", "has been removed"), "Este vídeo não está disponível."),
+        (("video unavailable", "video is unavailable", "is not available", "has been removed"), "Este vídeo não está disponível."),
         (("http error 404",), "Não encontrei nada neste link."),
         (("getaddrinfo", "timed out", "urlopen error", "connection", "network is unreachable"),
          "Não consegui me conectar. Verifique sua internet."),
@@ -189,18 +195,22 @@ def _format_args(r: Request) -> list[str]:
 
     height = VIDEO_QUALITIES.get(r.quality)
     res = f"res:{height}" if height else "res"
+    # O YouTube limita a velocidade de cada conexão. A versão m3u8 do mesmo vídeo vem em
+    # pedaços, que dá para baixar em paralelo (veja o -N em build_command): fica 2 a 3x
+    # mais rápido. O acodec:aac vem antes para isso não mudar a escolha do áudio.
+    fast = "acodec:aac,proto:m3u8," if _is_youtube(r.url) else ""
     if r.fmt == "MOV":
         # MOV é usado para edição: prioriza H.264 + AAC, que todo editor abre
-        return ["-S", f"vcodec:h264,{res},fps,acodec:aac", "--merge-output-format", "mov",
+        return ["-S", f"vcodec:h264,{res},fps,{fast}acodec:aac", "--merge-output-format", "mov",
                 "--remux-video", "mov", "--embed-metadata"]
     if r.fmt == "WEBM":
         return ["-S", f"{res},fps,ext:webm:webm", "--merge-output-format", "webm/mkv", "--embed-metadata"]
     # MP4: maior qualidade dentro do limite, preferindo H.264 + M4A (abre em qualquer lugar)
-    return ["-S", f"{res},fps,vcodec:h264,ext:mp4:m4a", "--merge-output-format", "mp4",
+    return ["-S", f"{res},fps,vcodec:h264,{fast}ext:mp4:m4a", "--merge-output-format", "mp4",
             "--remux-video", "mp4", "--embed-metadata"]
 
 
-def build_command(tools: Tools, r: Request) -> list[str]:
+def build_command(tools: Tools, r: Request, temp: Path) -> list[str]:
     if r.playlist:
         output = "%(playlist_title|Playlist)s/%(playlist_index)03d - %(title)s.%(ext)s"
     else:
@@ -209,18 +219,20 @@ def build_command(tools: Tools, r: Request) -> list[str]:
         *_base_command(tools),
         *_format_args(r),
         "--yes-playlist" if r.playlist else "--no-playlist",
-        "-P", str(r.folder),
+        # O yt-dlp só enxerga a pasta temporária; quem leva o arquivo pronto para a pasta
+        # escolhida é o app (_move_to_folder). Se ele trabalhasse na pasta escolhida,
+        # apagaria outros arquivos do mesmo vídeo (ex.: o MP4, ao baixar o MOV)
+        "-P", str(temp),
         "-o", output,
-        # Se o arquivo já existe, baixa de novo e substitui. Sem isso, o yt-dlp reaproveita
-        # o arquivo antigo e regrava a capa nele, o que quebra no OPUS ("Conversion failed")
-        "--force-overwrites",
+        # Baixa 4 pedaços ao mesmo tempo (só vale para vídeos que vêm em pedaços)
+        "-N", "4",
         # Saída pensada para o app ler: uma linha por atualização, em JSON.
         # O "j" no fim de cada campo pede JSON, que escreve acentos como í (só ASCII):
         # assim nada se perde, seja qual for a codificação do sistema. O progresso tem dois
         # objetos (o do download e o do vídeo), separados por um Tab.
         "--newline", "--progress", "--no-simulate",
         "--progress-template",
-        "download:@@P %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta,filename})j"
+        "download:@@P %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta})j"
         "\t%(info.{playlist_index,n_entries,title})j",
         "--progress-template", "postprocess:@@S %(progress.{status,postprocessor})j",
         "--print", "after_move:@@F %(filepath)j",
@@ -260,8 +272,9 @@ def fetch_preview(tools: Tools, url: str) -> Preview:
     command = [*_base_command(tools), "-J", "--flat-playlist", "--no-playlist", "--no-warnings",
                "--extractor-args", "youtube:player_skip=js", "--", url]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                timeout=90, stdin=subprocess.DEVNULL, **process_options())
+        with private_temp() as env:
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=90, stdin=subprocess.DEVNULL, env=env, **process_options())
     except subprocess.TimeoutExpired:
         raise PreviewError("Demorou demais para ler o link.")
     if result.returncode != 0:
@@ -309,15 +322,49 @@ def _parse_progress(text: str) -> Progress:
     return Progress(
         fraction=fraction, speed=p.get("speed"), eta=p.get("eta"),
         index=video.get("playlist_index"), count=video.get("n_entries"),
-        title=video.get("title") or "", filename=p.get("filename") or "",
+        title=video.get("title") or "",
     )
 
 
-def _base_name(filename: str) -> str:
-    """'Título.f299.mp4' ou 'Título.mp4.part' -> 'Título' (o nome sem o formato e a extensão)."""
-    name = Path(filename).name.removesuffix(".part")
-    match = re.match(r"(.+?)(?:\.f[\w-]+)?\.[^.]+$", name)
-    return match.group(1) if match else name
+# ---------------------------------------------------------------------------
+# Pasta temporária
+# ---------------------------------------------------------------------------
+TEMP_PREFIX = ".yt-dlp-gui-"
+
+
+def _create_temp_dir(folder: Path) -> Path:
+    """Cria uma pasta oculta, dentro da pasta escolhida, para os arquivos incompletos.
+
+    Ela fica ali (e não na pasta do app) para estar no mesmo disco: assim, mover o arquivo
+    pronto é instantâneo, mesmo quando a pasta escolhida está num HD externo.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    remove_old_folders(folder, TEMP_PREFIX + "*")
+    # (o tempfile.mkdtemp não serve: no Windows, sem permissão na pasta, ele tenta sem parar)
+    temp = folder / f"{TEMP_PREFIX}{uuid.uuid4().hex[:8]}"
+    temp.mkdir()
+    if IS_WINDOWS:  # no Mac e no Linux, o ponto no começo do nome já esconde a pasta
+        ctypes.windll.kernel32.SetFileAttributesW(str(temp), 2)  # 2 = oculto
+    return temp
+
+
+def _move_to_folder(source: Path, temp: Path, folder: Path) -> Path:
+    """Leva um arquivo pronto da pasta temporária para a escolhida, substituindo o antigo."""
+    try:
+        relative = source.relative_to(temp)  # numa playlist, inclui a subpasta
+    except ValueError:
+        relative = Path(source.name)
+    target = folder / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        return source.replace(target)
+    except PermissionError:
+        # O arquivo antigo está aberto em outro programa: salva como "Título (1).mp4"
+        number = 1
+        while target.exists():
+            target = folder / relative.with_name(f"{relative.stem} ({number}){relative.suffix}")
+            number += 1
+        return source.replace(target)
 
 
 class Download:
@@ -328,17 +375,14 @@ class Download:
     """
 
     def __init__(self, tools: Tools, request: Request, on_event: Callable[[str, object], None]):
-        self.command = build_command(tools, request)
-        self.playlist = request.playlist
+        self.tools = tools
+        self.request = request
         self.on_event = on_event
         self._process: subprocess.Popen | None = None
         self._cancelled = False
         self._thread = threading.Thread(target=self._run, daemon=True)
-        self._started_at = 0.0
-        self._written: set[Path] = set()  # arquivos que o yt-dlp começou a escrever
 
     def start(self) -> None:
-        self._started_at = time.time()
         self._thread.start()
 
     def cancel(self) -> None:
@@ -349,33 +393,6 @@ class Download:
         """Espera o download terminar (usado ao fechar o app, para dar tempo de limpar)."""
         if self._thread.is_alive():
             self._thread.join(timeout)
-
-    def _cleanup(self, finished_files: list[Path]) -> None:
-        """Depois de cancelar, apaga as sobras (.part, .ytdl, partes .f299.mp4, temporários...).
-
-        Só apaga arquivos com o mesmo nome do que estava sendo baixado, modificados depois
-        que o download começou e que não sejam arquivos já prontos.
-        """
-        keep = {path.resolve() for path in finished_files}
-        bases = {(path.parent, _base_name(path.name)) for path in self._written}
-        for attempt in range(3):  # no Windows o arquivo pode ficar preso por um instante
-            leftovers = []
-            for folder, base in bases:
-                if not folder.is_dir():
-                    continue
-                for path in folder.iterdir():
-                    if not path.name.startswith(base + ".") or path.resolve() in keep:
-                        continue
-                    try:
-                        if path.is_file() and path.stat().st_mtime >= self._started_at - 2:
-                            path.unlink()
-                    except FileNotFoundError:
-                        pass
-                    except OSError:
-                        leftovers.append(path)
-            if not leftovers:
-                return
-            time.sleep(0.5)
 
     def _kill(self) -> None:
         process = self._process
@@ -391,55 +408,69 @@ class Download:
             except ProcessLookupError:
                 pass
 
-    def _read_line(self, line: str, files: list[Path], errors: list[str]) -> None:
+    def _read_line(self, line: str, temp: Path, files: list[Path], errors: list[str]) -> None:
         """Interpreta uma linha do yt-dlp (veja os @@ em build_command)."""
         if line.startswith("@@P "):
-            progress = _parse_progress(line[4:])
-            if progress.filename:
-                self._written.add(Path(progress.filename))
-            self.on_event("progress", progress)
+            self.on_event("progress", _parse_progress(line[4:]))
         elif line.startswith("@@S "):
             stage = json.loads(line[4:])
             if stage.get("status") == "started":
                 self.on_event("stage", STAGES.get(stage.get("postprocessor"), "Finalizando…"))
         elif line.startswith("@@F "):
-            path = Path(json.loads(line[4:]))
+            try:
+                path = _move_to_folder(Path(json.loads(line[4:])), temp, self.request.folder)
+            except OSError:
+                errors.append("Não consegui salvar o arquivo na pasta escolhida.")
+                return
             files.append(path)
             self.on_event("file", path)
         elif line.startswith("ERROR:"):
             errors.append(line[6:].strip())
 
     def _run(self) -> None:
+        try:
+            temp = _create_temp_dir(self.request.folder)
+        except PermissionError:
+            self.on_event("finished", Result(ok=False, error="Sem permissão para salvar na pasta escolhida."))
+            return
+        except OSError:  # ex.: a pasta fica num HD externo que foi desconectado
+            self.on_event("finished", Result(ok=False, error="Não consegui usar a pasta escolhida. Ela ainda existe?"))
+            return
+        try:
+            with private_temp() as env:
+                result = self._download(temp, env)
+        finally:
+            remove_folder(temp)  # terminou, falhou ou foi cancelado: não deixa sobras
+        self.on_event("finished", result)
+
+    def _download(self, temp: Path, env: dict) -> Result:
         files: list[Path] = []
         errors: list[str] = []
         try:
             self._process = subprocess.Popen(
-                self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, encoding="utf-8", errors="replace", bufsize=1, **process_options(),
+                build_command(self.tools, self.request, temp),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                text=True, encoding="utf-8", errors="replace", bufsize=1, env=env, **process_options(),
             )
         except OSError as error:
-            self.on_event("finished", Result(ok=False, error=f"Não consegui iniciar o yt-dlp: {error}"))
-            return
+            return Result(ok=False, error=f"Não consegui iniciar o yt-dlp: {error}")
         if self._cancelled:
             self._kill()
 
         for line in self._process.stdout:
             line = line.rstrip()
             try:
-                self._read_line(line, files, errors)
+                self._read_line(line, temp, files, errors)
             except (ValueError, TypeError, AttributeError):
                 pass  # linha fora do formato esperado: ignora
 
         code = self._process.wait()
         # Se o arquivo ficou pronto antes de o cancelamento chegar, vale como concluído
         # (numa playlist não: os vídeos que faltavam não foram baixados)
-        finished_anyway = code == 0 or (files and not self.playlist)
+        finished_anyway = code == 0 or (files and not self.request.playlist)
         if self._cancelled and not finished_anyway:
-            self._cleanup(files)
-            result = Result(ok=False, cancelled=True, files=files)
-        elif code == 0 or files:
+            return Result(ok=False, cancelled=True, files=files)
+        if files:
             # Numa playlist, alguns vídeos podem falhar e o resto dar certo
-            result = Result(ok=True, failures=[friendly_error(e) for e in errors], files=files)
-        else:
-            result = Result(ok=False, error=friendly_error(errors[-1]) if errors else "O download falhou.")
-        self.on_event("finished", result)
+            return Result(ok=True, failures=[friendly_error(e) for e in errors], files=files)
+        return Result(ok=False, error=friendly_error(errors[-1]) if errors else "O download falhou.")

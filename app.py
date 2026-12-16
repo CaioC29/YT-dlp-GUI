@@ -29,7 +29,7 @@ from tools import APP_ID, Tools, ensure_tools, restore_library_path, update_ytdl
 from updates import RELEASE_PAGE, check_for_update
 
 APP_NAME = "YT-dlp GUI"
-APP_VERSION = "2.0.0-beta.2"  # precisa bater com a tag da Release e com o CHANGELOG.md
+APP_VERSION = "2.0.0-beta.3"  # precisa bater com a tag da Release e com o CHANGELOG.md
 
 # ---------------------------------------------------------------------------
 # Cores: mude aqui para trocar o visual do app inteiro

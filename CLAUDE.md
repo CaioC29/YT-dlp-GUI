@@ -49,8 +49,7 @@ um tutorial no YouTube apontando para ele. Converse com o usuário em português
   O yt-dlp imprime linhas que o app lê: `@@P` para progresso, `@@S` para etapas de
   pós-processamento e `@@F` para o arquivo final. Os campos vêm em JSON (conversão `j`
   do modelo de saída), que escreve acentos como `í`: assim nada depende da
-  codificação do sistema. `--force-overwrites`: se o arquivo já existe, baixa de novo
-  (sem isso o yt-dlp reaproveita o arquivo e regrava a capa, o que quebra no OPUS).
+  codificação do sistema. Se o arquivo já existe, baixa de novo e substitui.
 - `tools.py`: caminhos, downloads, extração e `process_options()`. Essa função evita a
   janela de console no Windows e cria um grupo de processos no Mac/Linux para o
   cancelamento funcionar. `restore_library_path()` desfaz o `LD_LIBRARY_PATH` que o
@@ -115,6 +114,28 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
   VP9/AV1, sem H.264 (vídeo do teste: `8AB-Yu6yB_w`, 1440p). O usuário preferiu avisar
   na tela (`downloader.may_exceed_1080p` e `App._update_quality_hint`) a limitar o
   "Melhor disponível" ao H.264 ou converter depois de baixar.
+- **Velocidade** (15/12/2026): o YouTube limita cada conexão (~14 MB/s no teste). Por
+  isso o app usa `-N 4` e, no YouTube, prefere a versão m3u8 (em pedaços) para MP4 e MOV,
+  com a mesma resolução e codec. Do clique ao fim, no vídeo `8AB-Yu6yB_w`: 1440p de 68 s
+  para 25 s; 1080p de 33 s para 13 s. Com `-N 8` baixava ~35% mais rápido que com 4, mas
+  ficamos com 4 para não arriscar bloqueio. WEBM e áudio não mudam.
+- **Pasta temporária** (15/12/2026): o download e as conversões acontecem numa pasta
+  oculta `.yt-dlp-gui-xxxxxxxx`, dentro da pasta escolhida, e o app leva só o
+  arquivo pronto para fora (`_move_to_folder`). O yt-dlp nunca trabalha direto na pasta
+  escolhida: ele apagava outros arquivos do mesmo vídeo (o MP4 ao baixar o MOV, o WEBM e
+  imagens ao baixar áudio; acontecia até a beta.2). Fica ali, e não na pasta do app, para estar no mesmo disco (mover é
+  instantâneo, até em HD externo). Ela é apagada no fim, com sucesso, erro ou
+  cancelamento; sobras de mais de 24 h (app morto no meio) são apagadas no download
+  seguinte.
+- **Sobras do yt-dlp** (15/12/2026): o `yt-dlp.exe` se descompacta (~30 MB, `_MEIxxxx`) na
+  pasta temporária e, ao ser encerrado à força no cancelamento, não apagava. Agora
+  `tools.private_temp()` dá a cada execução uma pasta em `app_data_dir()/temp`, apagada no
+  fim (inclui o cache do Deno, `DENO_DIR`). Toda execução nova do yt-dlp deve usá-la.
+- **Gravação em disco** (medida em 15/12/2026): ~6x o tamanho do vídeo em MP4 (5,4 GB para
+  900 MB), igual na beta.2. São 2x para baixar (pedaços + arquivo montado), 2x para juntar
+  vídeo e áudio e 2x para as informações (cada passo do ffmpeg regrava por causa do
+  `+faststart`).
+- A velocidade sem `-N 4` varia muito (1440p de 24 a 68 s); com ele, fica estável.
 
 ## Próximos passos
 

@@ -19,8 +19,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
+import uuid
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable
@@ -165,6 +168,45 @@ def process_options() -> dict:
     return options
 
 
+def remove_folder(folder: Path) -> None:
+    for attempt in range(6):  # no Windows, um arquivo pode ficar preso por um instante
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            return
+        time.sleep(0.5)
+
+
+def remove_old_folders(parent: Path, pattern: str) -> None:
+    """Apaga sobras de quando o app ou o computador foi desligado no meio de algo."""
+    for old in parent.glob(pattern):
+        try:
+            if time.time() - old.stat().st_mtime > 24 * 3600:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+
+
+@contextmanager
+def private_temp():
+    """Dá ao yt-dlp uma pasta temporária só dele, apagada no fim. Use em `env=`.
+
+    A cada execução, o yt-dlp se descompacta (~30 MB) na pasta temporária do sistema e
+    apaga tudo ao sair. Mas, se for encerrado à força (cancelar), não dá tempo, e a sobra
+    ficaria lá para sempre.
+    """
+    base = app_data_dir() / "temp"
+    base.mkdir(exist_ok=True)
+    remove_old_folders(base, "*")
+    folder = base / uuid.uuid4().hex[:8]
+    folder.mkdir()
+    try:
+        # TMP e TEMP valem no Windows; TMPDIR, no Mac e no Linux. DENO_DIR é o cache do Deno
+        yield {**os.environ, "TMP": str(folder), "TEMP": str(folder), "TMPDIR": str(folder),
+               "DENO_DIR": str(folder / "deno")}
+    finally:
+        remove_folder(folder)
+
+
 def _make_executable(path: Path) -> None:
     if not IS_WINDOWS:
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -265,7 +307,9 @@ def ensure_tools(report: Reporter) -> Tools:
 def update_ytdlp(ytdlp: Path) -> bool:
     """Roda `yt-dlp -U`. Retorna True se deu certo (mesmo que já estivesse atualizado)."""
     try:
-        result = subprocess.run([str(ytdlp), "-U"], capture_output=True, timeout=120, **process_options())
+        with private_temp() as env:
+            result = subprocess.run([str(ytdlp), "-U"], capture_output=True, timeout=120, env=env,
+                                    **process_options())
         return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
