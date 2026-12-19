@@ -166,6 +166,9 @@ class App(ctk.CTk):
 
         self.download: Download | None = None
         self.saved_files: list[Path] = []
+        # Link do último download. Enquanto o painel de resultado (Concluído, erro...) está na
+        # tela, mudar o link fecha o painel e o botão "Baixar" volta
+        self.result_url: str | None = None
 
         self.preview_info: Preview | None = None
         self.preview_url: str | None = None   # link da prévia que está na tela
@@ -409,6 +412,7 @@ class App(ctk.CTk):
             self.status_bar.stop()
             self.status_bar.configure(mode="determinate")
             self.indeterminate = False
+        self.result_url = None
         self.status_card.pack_forget()
         self.download_button.pack(fill="x")
 
@@ -514,6 +518,10 @@ class App(ctk.CTk):
         if self.preview_job:
             self.after_cancel(self.preview_job)
             self.preview_job = None
+        # A pessoa colou ou digitou outro link depois de um download: fecha o painel de
+        # resultado para o botão "Baixar" voltar (sem precisar clicar em "Baixar outro")
+        if self.result_url is not None and not self.download and url != self.result_url:
+            self._hide_status()
         if not looks_like_url(url):
             self.preview_url = None
             self.preview_info = None
@@ -643,6 +651,7 @@ class App(ctk.CTk):
             self.url_entry.focus()
             self.after(1500, lambda: self.url_entry.configure(border_color=BORDER))
             return
+        self.result_url = url
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -728,9 +737,13 @@ class App(ctk.CTk):
             self._start_setup()
 
     def _download_another(self):
+        # Só limpa o campo se ainda estiver com o link que acabou de ser baixado: se a pessoa
+        # já colou um link novo (por exemplo, durante o download), ele fica
+        same_link = self.url_entry.get().strip() == self.result_url
         self._hide_status()
-        self.url_entry.delete(0, "end")
-        self._on_url_changed()
+        if same_link:
+            self.url_entry.delete(0, "end")
+            self._on_url_changed()
         self.url_entry.focus()
 
     def _on_close(self):
