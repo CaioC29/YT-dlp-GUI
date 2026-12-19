@@ -16,19 +16,17 @@
 
 App com interface gráfica para o [yt-dlp](https://github.com/yt-dlp/yt-dlp). É a nova versão do [Script_YT-dlp](https://github.com/CaioC29/Script_YT-dlp), que era um script `.bat`.
 
-> 🧪 **Versão de teste (beta).** O app já funciona no Windows; as versões para macOS e Linux ainda estão sendo testadas. Se encontrar algum problema, [abra uma issue](https://github.com/CaioC29/YT-dlp-GUI/issues).
-
 ## Download
 
-Baixe a versão mais recente na página de **[Releases](https://github.com/CaioC29/YT-dlp-GUI/releases)**, em "Assets":
+Clique no arquivo do seu sistema para baixar a versão mais recente:
 
 | Sistema | Arquivo |
 |---|---|
-| Windows 10 ou 11 | `YT-dlp-GUI-Windows.exe` |
-| macOS (Macs com chip Apple, M1 em diante) | `YT-dlp-GUI-macOS.zip` |
-| Linux | `YT-dlp-GUI-Linux` |
+| Windows 10 ou 11 | [`YT-dlp-GUI-Windows.exe`](https://github.com/CaioC29/YT-dlp-GUI/releases/latest/download/YT-dlp-GUI-Windows.exe) |
+| macOS (Macs com chip Apple, M1 em diante) | [`YT-dlp-GUI-macOS.zip`](https://github.com/CaioC29/YT-dlp-GUI/releases/latest/download/YT-dlp-GUI-macOS.zip) |
+| Linux | [`YT-dlp-GUI-Linux`](https://github.com/CaioC29/YT-dlp-GUI/releases/latest/download/YT-dlp-GUI-Linux) |
 
-As novidades de cada versão estão no [CHANGELOG](CHANGELOG.md).
+As novidades de cada versão estão no [CHANGELOG](CHANGELOG.md), e todas as versões ficam na página de [Releases](https://github.com/CaioC29/YT-dlp-GUI/releases). Se encontrar algum problema, [abra uma issue](https://github.com/CaioC29/YT-dlp-GUI/issues).
 
 Não precisa instalar: é só abrir. Na primeira vez, o app baixa sozinho o que precisa, então demora um pouco mais.
 

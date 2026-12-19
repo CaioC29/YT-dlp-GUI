@@ -6,6 +6,18 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o app.
 -->
 
+## 2.0.0
+
+Primeira versão estável do YT-dlp GUI, a nova versão do [Script_YT-dlp](https://github.com/CaioC29/Script_YT-dlp). Agora o app foi testado no Windows, no macOS e no Linux.
+
+Em relação à 2.0.0-beta.4, nada mudou no app. Se você já usa a beta.4, não precisa baixar de novo, mas a 2.0.0 deixa de avisar sobre as próximas versões de teste (beta).
+
+- Vídeo em MP4, MOV ou WEBM, com escolha de qualidade (até 4K)
+- Áudio em MP3, M4A, WAV ou OPUS, com capa e informações da música
+- Playlists inteiras, numa pasta com o nome da playlist
+- Prévia do link, barra de progresso, cancelamento e aviso de versão nova
+- Não precisa instalar nada: na primeira vez, o app baixa sozinho o que precisa
+
 ## 2.0.0-beta.4
 
 ### Correções

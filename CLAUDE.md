@@ -143,6 +143,10 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
   só funcionam com o Firefox.
 - A velocidade sem `-N 4` varia muito (1440p de 24 a 68 s); com ele, fica estável.
 
+- **2.0.0** (19/12/2026): `v2.0.0-beta.4` testada pelo usuário no Windows (`.exe`) e no
+  Mac, e por um amigo no Linux. Funcionou nos três, e foi lançada como `2.0.0`, sem
+  mudanças no app. O README aponta para `releases/latest/download/<arquivo>`.
+
 ## Próximos passos
 
 1. ~~Teste completo e correções~~ (feito em 14/12/2026).
