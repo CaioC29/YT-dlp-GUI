@@ -179,6 +179,10 @@ def _base_command(tools: Tools) -> list[str]:
         "--js-runtimes", f"deno:{tools.deno}",
         "--ffmpeg-location", str(tools.ffmpeg_dir),
         "--color", "never",
+        # Só IPv4: em 12/2026, o YouTube passou a recusar o IPv6 de algumas operadoras com
+        # "Sign in to confirm you're not a bot", enquanto o IPv4 da mesma casa funcionava.
+        # Só afeta o yt-dlp; o resto do computador continua usando IPv6
+        "-4",
         # Sem isso, no Windows o yt-dlp.exe escreve as mensagens (como os erros) na
         # codificação antiga (cp1252) e os acentos chegam quebrados no app
         "--encoding", "utf-8",

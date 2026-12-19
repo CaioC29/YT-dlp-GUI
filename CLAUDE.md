@@ -135,6 +135,12 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
   900 MB), igual na beta.2. São 2x para baixar (pedaços + arquivo montado), 2x para juntar
   vídeo e áudio e 2x para as informações (cada passo do ffmpeg regrava por causa do
   `+faststart`).
+- **Só IPv4** (19/12/2026): o YouTube passou a recusar todo vídeo com "Sign in to confirm
+  you're not a bot" na conexão do usuário. Todos os clientes do yt-dlp falhavam e
+  reiniciar o roteador não resolveu. O bloqueio era só no IPv6; pelo IPv4 funcionava.
+  Por isso `_base_command` passa `-4`. Os cookies do navegador (`--cookies-from-browser`,
+  a saída oficial do yt-dlp) foram descartados: arriscam bloquear a conta e, no Windows,
+  só funcionam com o Firefox.
 - A velocidade sem `-N 4` varia muito (1440p de 24 a 68 s); com ele, fica estável.
 
 ## Próximos passos

@@ -6,6 +6,13 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o app.
 -->
 
+## 2.0.0-beta.4
+
+### Correções
+
+- Em algumas conexões, o YouTube recusava todos os vídeos com o aviso "O YouTube pediu uma verificação anti-robô". O bloqueio era só no IPv6, então o app agora se conecta ao YouTube pelo IPv4. Isso vale só para o app: o resto do computador não muda, e nenhuma conta é usada.
+- Ao colar um link novo depois de um download, o botão "Baixar outro" apagava o link colado. Agora, ao mudar o link, o resultado do download anterior some e o botão "Baixar" volta na hora.
+
 ## 2.0.0-beta.3
 
 ### Melhorias
