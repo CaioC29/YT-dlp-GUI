@@ -164,3 +164,12 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
    tutorial no YouTube é não listado e só se chega a ele pelo GitHub.
 6. ~~README apontando para `releases/latest/download/<arquivo>`~~ (feito na `2.0.0`,
    19/12/2026; o "latest" ignora pre-releases).
+7. **Ícone novo** (desenhado pelo usuário em 19/12/2026, depois da `2.0.0`): está em
+   `assets/ytdpl_icon.svg`, ainda fora do git. O usuário decidiu deixá-lo para a próxima
+   versão com novidades, em vez de lançar uma 2.0.1 só com ele. Até lá, não envie o
+   ícone para o GitHub, porque o README já mostraria o ícone novo enquanto o app ainda
+   tem o antigo. Quando for usar: ele vira o `icon.svg`, e o `gerar_icones.py` precisa
+   aprender a desenhar traços (`stroke`, `stroke-width` 177, pontas e junções
+   arredondadas), porque hoje só preenche formas. Gere os ícones e mostre ao usuário
+   como ficam nos tamanhos pequenos (a versão até 48 px foi calibrada para o ícone
+   antigo).
