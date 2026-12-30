@@ -43,7 +43,7 @@ O app é gratuito e não tem a "assinatura digital" paga da Microsoft e da Apple
 
 Isso só é preciso na primeira vez. Se o macOS disser que o app *"está danificado"*, abra o **Terminal** e rode `xattr -cr /Applications/YT-dlp-GUI.app`.
 
-**Linux:** o arquivo precisa de permissão para rodar. No terminal, na pasta do arquivo, rode `chmod +x YT-dlp-GUI-Linux` e depois `./YT-dlp-GUI-Linux` (ou, nas propriedades do arquivo, marque *"Permitir executar como programa"*).
+**Linux:** o arquivo precisa de permissão para rodar. No terminal, na pasta do arquivo, rode `chmod +x YT-dlp-GUI-Linux` e depois `./YT-dlp-GUI-Linux` (ou, nas propriedades do arquivo, marque *"Permitir executar como programa"*). Se o app avisar que falta a biblioteca `libxkbcommon-x11`, instale-a pelo gerenciador de pacotes (no Ubuntu e no Debian, `sudo apt install libxkbcommon-x11-0`).
 
 ## Recursos
 
@@ -54,18 +54,31 @@ Isso só é preciso na primeira vez. Se o macOS disser que o app *"está danific
 - Barra de progresso, botão de cancelar e atalho para abrir a pasta ao terminar
 - Cola sozinho o link que você copiou
 - Lembra suas escolhas (formato, qualidade, pasta) para a próxima vez
+- Funciona também pelo teclado (Tab, Enter e setas)
 - Avisa quando sai uma versão nova do app
 
 Na primeira vez que é aberto, o app baixa sozinho o que precisa (yt-dlp, ffmpeg e Deno) e, depois disso, mantém o yt-dlp atualizado. Não precisa instalar nada.
 
 ## Rodando a partir do código
 
-Requer Python 3.10 ou mais novo.
+O app é feito em [Rust](https://www.rust-lang.org/pt-BR), com a tela em [Slint](https://slint.dev). Instale o Rust pelo [rustup](https://rustup.rs) e, na pasta do projeto, rode:
 
 ```
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe app.py
+cargo run
 ```
 
-No macOS e no Linux, use `.venv/bin/python` no lugar de `.venv\Scripts\python.exe`.
+Para gerar o executável final, use `cargo build --release`: ele fica em `target/release`.
+
+- **Windows:** o instalador do Rust também pede as ferramentas de compilação do Visual Studio.
+- **Linux:** instale antes o pacote de desenvolvimento do fontconfig (no Ubuntu e no Debian, `sudo apt install libfontconfig-dev`).
+
+---
+
+<p align="center">
+  <a href="https://slint.dev">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/MadeWithSlint-logo-dark.png">
+      <img src="assets/MadeWithSlint-logo-light.png" alt="#MadeWithSlint" height="80">
+    </picture>
+  </a>
+</p>

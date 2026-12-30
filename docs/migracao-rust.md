@@ -35,8 +35,8 @@ usuário, ou o código ficasse difícil de ler.
 ## Caminhos avaliados
 
 - **Slint (escolhido).** A tela fica num arquivo próprio e legível (`.slint`), e o protótipo
-  ficou quase igual ao app atual. A licença gratuita exige mostrar o selo do Slint: ele vai no
-  README, junto dos downloads.
+  ficou quase igual ao app atual. A licença gratuita exige mostrar o selo do Slint: ele fica no
+  README e na página de cada Release.
 - **egui.** Também é leve, mas mistura a tela com a lógica e exigiria mais trabalho para chegar
   ao mesmo visual.
 - **Tauri.** Usa HTML/CSS/JS e depende do WebKitGTK no Linux. São os motivos que já tinham
@@ -92,7 +92,7 @@ Cada etapa termina com o app compilando e os testes passando.
    teclado.
 5. **Ícone novo** (feita em 30/12/2026): o `gerar_icones.py` aprende a desenhar traços. O autor do app aprovou os
    tamanhos pequenos.
-6. **Fechamento:** remover o Python e atualizar README, CHANGELOG e CLAUDE.md.
+6. **Fechamento** (feita em 30/12/2026): remover o Python e atualizar README, CHANGELOG e CLAUDE.md.
 7. **Betas:** `v3.0.0-beta.1` testada no Windows, no Mac e no Linux. Só depois disso, juntar na
    `main` e lançar a `3.0.0`.
 
@@ -100,8 +100,8 @@ Cada etapa termina com o app compilando e os testes passando.
 
 - **Testes automáticos** para comando, progresso, erros, links, versões e configurações, rodando
   nos três sistemas a cada envio.
-- **Comparação com o Python:** enquanto os dois existirem, os comandos do yt-dlp precisam sair
-  idênticos, inclusive com playlists.
+- **Comparação com o Python:** antes de o Python sair, 28 comandos do yt-dlp foram comparados e
+  saíram idênticos, inclusive com playlists. As opções importantes agora têm um teste próprio.
 - **Testes de verdade pela janela:** todos os formatos, playlist, acentos e emoji, cancelar,
   fechar no meio, pasta sem permissão e primeira abertura sem nenhuma ferramenta (numa pasta de
   teste, sem mexer na do usuário).

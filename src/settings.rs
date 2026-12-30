@@ -1,6 +1,6 @@
 //! Guarda as escolhas do usuário (pasta, formato, qualidade...) entre uma execução e outra.
 //!
-//! É o mesmo arquivo da versão em Python (2.0.0), com os mesmos campos: dá para trocar de uma
+//! É o mesmo arquivo da 2.0.0, que era em Python, com os mesmos campos: dá para trocar de uma
 //! versão para a outra sem perder nada.
 
 use std::fs;
@@ -67,7 +67,7 @@ mod tests {
     use crate::tools::TempDir;
 
     #[test]
-    fn reads_what_python_saved() {
+    fn reads_what_version_2_saved() {
         let temp = TempDir::create(&std::env::temp_dir(), "teste-config-").unwrap();
         let file = temp.path().join("settings.json");
         assert_eq!(load_from(&file), Settings::default()); // ainda não existe

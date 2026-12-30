@@ -2,9 +2,25 @@
 
 <!--
 Como usar: antes de lançar uma versão, crie uma seção no topo com o título
-"## número da versão" (igual ao APP_VERSION do app.py). O GitHub Actions copia o
+"## número da versão" (igual à version do Cargo.toml). O GitHub Actions copia o
 texto da seção para a página da Release. Escreva para quem usa o app.
 -->
+
+## 3.0.0-beta.1
+
+Versão de teste. O app foi refeito em outra linguagem (Rust) e ficou mais leve, com a mesma tela e os mesmos recursos da 2.0.0. Suas configurações continuam valendo, e ele usa os componentes que já foram baixados.
+
+### Novidades
+
+- Abre quase na hora: num PC com Windows 11, em cerca de 0,1 segundo (a 2.0.0 levava cerca de 1).
+- Usa cerca de um terço da memória, e o arquivo do Windows tem menos da metade do tamanho (10 MB).
+- Ícone novo.
+- Dá para usar os botões e menus pelo teclado, com Tab, Enter e as setas.
+- No Linux, se faltar uma biblioteca do sistema, o app explica qual é em vez de fechar sem aviso.
+
+### Melhorias
+
+- Em algumas conexões, a preparação da primeira vez podia levar vários minutos. Agora o app usa o caminho mais rápido.
 
 ## 2.0.0
 

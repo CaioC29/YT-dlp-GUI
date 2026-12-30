@@ -1,6 +1,10 @@
 """Gera os ícones do app a partir do icon.svg.
 
-Rode depois de mudar o icon.svg:   .venv\\Scripts\\python.exe assets\\gerar_icones.py
+O app não precisa deste script: ele usa os arquivos prontos. Rode só depois de mudar o
+icon.svg (precisa do Python):
+
+    pip install pillow
+    python assets/gerar_icones.py
 
 Cria, nesta mesma pasta:
 - icon.png  (512 px): ícone da janela no macOS e no Linux

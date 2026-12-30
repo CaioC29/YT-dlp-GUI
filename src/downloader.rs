@@ -47,8 +47,8 @@ pub struct Request {
 
 /// O que o download conta para a tela.
 ///
-/// No Python são pares ("progress", dados). Aqui o compilador confere se a tela trata
-/// todos os casos: se um dia entrar um evento novo, o app não compila até ser tratado.
+/// O compilador confere se a tela trata todos os casos: se um dia entrar um evento novo, o app
+/// não compila até ser tratado.
 pub enum Event {
     Progress(Progress),
     Stage(&'static str),
@@ -169,7 +169,12 @@ fn base_args(tools: &Tools) -> Vec<String> {
         tools.ffmpeg_dir.display().to_string(),
         "--color".into(),
         "never".into(),
-        "-4".into(), // só IPv4: veja o motivo em _base_command, no downloader.py
+        // Só IPv4: em 12/2026, o YouTube passou a recusar o IPv6 de algumas operadoras com
+        // "Sign in to confirm you're not a bot", enquanto o IPv4 da mesma casa funcionava.
+        // Só afeta o yt-dlp; o resto do computador continua usando IPv6
+        "-4".into(),
+        // Sem isso, no Windows o yt-dlp.exe escreve as mensagens (como os erros) na codificação
+        // antiga (cp1252), e os acentos chegam quebrados no app
         "--encoding".into(),
         "utf-8".into(),
     ]
@@ -196,10 +201,15 @@ fn format_args(r: &Request) -> Vec<String> {
         Some(height) => format!("res:{height}"),
         None => "res".to_string(),
     };
+    // O YouTube limita a velocidade de cada conexão. A versão m3u8 do mesmo vídeo vem em pedaços,
+    // que dá para baixar em paralelo (veja o -N em build_args): fica 2 a 3x mais rápido. O
+    // acodec:aac vem antes para isso não mudar a escolha do áudio
     let fast = if is_youtube(&r.url) { "acodec:aac,proto:m3u8," } else { "" };
     let (sort, merge, remux) = match format.as_str() {
+        // MOV é usado para edição: prioriza H.264 + AAC, que todo editor abre
         "mov" => (format!("vcodec:h264,{res},fps,{fast}acodec:aac"), "mov", true),
         "webm" => (format!("{res},fps,ext:webm:webm"), "webm/mkv", false),
+        // MP4: maior qualidade dentro do limite, preferindo H.264 + M4A (abre em qualquer lugar)
         _ => (format!("{res},fps,vcodec:h264,{fast}ext:mp4:m4a"), "mp4", true),
     };
     let mut args = vec!["-S".to_string(), sort, "--merge-output-format".into(), merge.into()];
@@ -228,7 +238,12 @@ pub fn build_args(tools: &Tools, r: &Request, temp: &Path) -> Vec<String> {
             // apagaria outros arquivos do mesmo vídeo (ex.: o MP4, ao baixar o MOV)
             "-P", &temp,
             "-o", output,
+            // Baixa 4 pedaços ao mesmo tempo (só vale para vídeos que vêm em pedaços)
             "-N", "4",
+            // Saída pensada para o app ler: uma linha por atualização, em JSON. O "j" no fim de
+            // cada campo pede JSON, que escreve acentos só com ASCII (\u00ed): assim nada se
+            // perde, seja qual for a codificação do sistema. O progresso tem dois objetos (o do
+            // download e o do vídeo), separados por um Tab
             "--newline", "--progress", "--no-simulate",
             "--progress-template",
             "download:@@P %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta})j\t%(info.{playlist_index,n_entries,title})j",
@@ -253,6 +268,8 @@ pub fn format_time(seconds: f64) -> String {
 pub fn fetch_preview(tools: &Tools, url: &str) -> Result<Preview, String> {
     let temp = private_temp().map_err(|e| e.to_string())?;
     let mut command = quiet_command(&tools.ytdlp);
+    // player_skip=js: a prévia só precisa de título, capa e duração, então pulamos o "desafio" de
+    // JavaScript do YouTube, o que deixa a prévia alguns segundos mais rápida
     command
         .args(base_args(tools))
         .args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings"])
@@ -503,23 +520,32 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Imprime os comandos para o tests/comparar_com_python.py.
-    #[test]
-    fn print_commands() {
+    fn command(url: &str, audio: bool, format: &str, quality: &str, playlist: bool) -> String {
         let tools = Tools { ytdlp: "Y".into(), ffmpeg_dir: "F".into(), deno: "D".into() };
-        for (audio, format, quality) in [
-            (false, "MP4", "1080p"), (false, "MP4", "2160p (4K)"), (false, "MP4", "Melhor disponível"),
-            (false, "MOV", "720p"), (false, "WEBM", "1440p"),
-            (true, "MP3", "320 kbps"), (true, "WAV", "Melhor disponível"),
-        ] {
-            for url in ["youtu.be/abc", "https://vimeo.com/1"] {
-                for playlist in [false, true] {
-                    let (url, format, quality) = (url.into(), format.into(), quality.into());
-                    let r = Request { url, audio, format, quality, folder: "P".into(), playlist };
-                    println!("CMD {}", serde_json::to_string(&build_args(&tools, &r, Path::new("T"))).unwrap());
-                }
-            }
+        let (url, format, quality) = (url.into(), format.into(), quality.into());
+        let r = Request { url, audio, format, quality, folder: "P".into(), playlist };
+        format!(" {} ", build_args(&tools, &r, Path::new("T")).join(" "))
+    }
+
+    /// Cada opção daqui resolveu um problema de verdade: veja os motivos no CLAUDE.md.
+    #[test]
+    fn command_keeps_what_we_learned() {
+        let video = command("youtu.be/abc", false, "MP4", "1080p", false);
+        for part in ["-4", "-N 4", "--encoding utf-8", "--js-runtimes deno:D", "--ffmpeg-location F", "-P T", "--no-playlist"] {
+            assert!(video.contains(&format!(" {part} ")), "{part}: {video}");
         }
+        assert!(video.contains(" -S res:1080,fps,vcodec:h264,acodec:aac,proto:m3u8,ext:mp4:m4a "), "{video}");
+        assert!(video.ends_with(" -- https://youtu.be/abc "), "{video}");
+
+        // Fora do YouTube, não procura a versão em pedaços
+        assert!(command("https://vimeo.com/1", false, "MP4", "Melhor disponível", false).contains(" -S res,fps,vcodec:h264,ext:mp4:m4a "));
+        assert!(command("youtu.be/abc", false, "MOV", "720p", false).contains(" -S vcodec:h264,res:720,fps,acodec:aac,proto:m3u8,acodec:aac "));
+        assert!(command("youtu.be/abc", false, "WEBM", "1440p", false).contains(" -S res:1440,fps,ext:webm:webm --merge-output-format webm/mkv "));
+
+        let mp3 = command("youtu.be/abc", true, "MP3", "320 kbps", true);
+        assert!(mp3.contains(" -x --audio-format mp3 --audio-quality 320K --embed-thumbnail --embed-metadata --yes-playlist "), "{mp3}");
+        assert!(mp3.contains(" -o %(playlist_title|Playlist)s/%(playlist_index)03d - %(title)s.%(ext)s "), "{mp3}");
+        assert!(!command("youtu.be/abc", true, "WAV", "Melhor disponível", false).contains("--embed-thumbnail"));
     }
 
     #[test]

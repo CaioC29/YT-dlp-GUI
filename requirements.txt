@@ -1,3 +1,0 @@
-customtkinter>=6.0
-pillow>=11.0
-certifi

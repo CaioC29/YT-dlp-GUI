@@ -71,8 +71,7 @@ fn unique_name() -> String {
 
 /// Uma pasta que se apaga sozinha.
 ///
-/// No Python isso é o `with` / `try...finally`. Em Rust, o `Drop` (lá embaixo) roda quando
-/// a variável sai de cena, seja por sucesso, erro ou cancelamento. Não dá para esquecer.
+/// Em Rust, o `Drop` (lá embaixo) roda quando a variável sai de cena, seja por sucesso, erro ou cancelamento. Não dá para esquecer.
 pub struct TempDir(PathBuf);
 
 impl TempDir {
