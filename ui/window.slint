@@ -310,7 +310,8 @@ export component MainWindow inherits Window {
         : root.status-kind == StatusKind.cancelled ? Theme.muted : Theme.text;
 
     title: "YT-dlp GUI";
-    icon: @image-url("../assets/icon.png");
+    // No Windows, o ícone vem do .exe (use_exe_icon, no main.rs)
+    icon: Platform.os == OperatingSystemType.windows ? @image-url("") : @image-url("../assets/icon.png");
     background: Theme.bg;
     min-width: 600px;
     preferred-width: 600px;

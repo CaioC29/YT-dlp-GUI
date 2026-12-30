@@ -10,10 +10,10 @@ O usuário decidiu migrar o app para Rust com Slint, na branch `prototipo-rust`,
 3.0.0. O plano, os motivos e as etapas estão em `docs/migracao-rust.md`. O resto deste arquivo
 ainda descreve a versão em Python (2.0.0), que continua na raiz até a etapa 6.
 
-**Onde paramos (30/12/2026):** etapas 1 a 4 concluídas. O app em Rust faz tudo o que a 2.0.0 faz, e
-playlists, cancelamento, teclado e avisos foram testados pela janela no Windows. Ninguém viu a tela
-nem baixou vídeos com ele no Mac e no Linux. A próxima é a etapa 5 (ícone novo), que precisa da
-aprovação do usuário.
+**Onde paramos (30/12/2026):** etapas 1 a 5 concluídas. O app em Rust faz tudo o que a 2.0.0 faz, já
+com o ícone novo. Playlists, cancelamento, teclado e avisos foram testados pela janela no Windows.
+Ninguém viu a tela nem baixou vídeos com ele no Mac e no Linux. A próxima é a etapa 6 (remover o
+Python e atualizar README, CHANGELOG e este arquivo).
 
 - **Poupe os SSDs do usuário** (pedido dele em 30/12/2026): deixe para o GitHub Actions o que
   grava muito, como o teste `installs_everything` (~250 MB de download). Aqui, use a compilação
@@ -35,8 +35,9 @@ aprovação do usuário.
 - `.cargo/config.toml` embute o Visual C++ no `.exe`; `.github/conferir_dlls.ps1` confere.
 - O `rfd` fica sem as opções padrão: elas exigiriam a biblioteca do Wayland no Linux.
 - A licença gratuita do Slint exige o selo dele no README (etapa 6).
-- O ícone novo (`assets/ytdpl_icon.svg`) mudou em 29/12/2026, a pedido do usuário: fundo azul
-  `#5865f2`, seta branca e menor. O fundo mais claro para tamanhos pequenos não é mais preciso.
+- Ícone novo (`assets/icon.svg`): fundo azul `#5865f2` e seta branca, aprovado pelo usuário em
+  30/12/2026, inclusive nos tamanhos pequenos. No Windows, a janela usa o ícone de dentro do `.exe`
+  (`use_exe_icon`, no `main.rs`), porque o do Slint ficava serrilhado na barra de título.
 
 ## Prioridades do usuário (guiam todas as decisões)
 
@@ -99,9 +100,7 @@ aprovação do usuário.
 - `settings.py`: JSON em `app_data_dir()/settings.json`.
 - `assets/`: `icon.svg` (desenhado pelo usuário) e os ícones gerados a partir dele por
   `gerar_icones.py` (`icon.png`, `icon.ico`, `icon.icns`). Rode o script depois de
-  mudar o SVG. Até 48 px, o script usa uma versão própria (fundo `#34333b`, seta a 82%
-  e cantos mais arredondados): no original, o fundo sumia na barra de tarefas escura
-  do Windows. O usuário aprovou. `app.asset()` acha a pasta também no app empacotado
+  mudar o SVG. `app.asset()` acha a pasta também no app empacotado
   (`sys._MEIPASS`).
 
 - `build.py`: chama o PyInstaller (`--onefile` no Windows e no Linux, `.app` no macOS;
@@ -198,12 +197,4 @@ Rodar: `.venv\Scripts\python.exe app.py` (o venv fica fora do git; recrie com
    tutorial no YouTube é não listado e só se chega a ele pelo GitHub.
 6. ~~README apontando para `releases/latest/download/<arquivo>`~~ (feito na `2.0.0`,
    19/12/2026; o "latest" ignora pre-releases).
-7. **Ícone novo** (desenhado pelo usuário em 19/12/2026, depois da `2.0.0`): está em
-   `assets/ytdpl_icon.svg`, ainda fora do git. O usuário decidiu deixá-lo para a próxima
-   versão com novidades, em vez de lançar uma 2.0.1 só com ele. Até lá, não envie o
-   ícone para o GitHub, porque o README já mostraria o ícone novo enquanto o app ainda
-   tem o antigo. Quando for usar: ele vira o `icon.svg`, e o `gerar_icones.py` precisa
-   aprender a desenhar traços (`stroke`, `stroke-width` 177, pontas e junções
-   arredondadas), porque hoje só preenche formas. Gere os ícones e mostre ao usuário
-   como ficam nos tamanhos pequenos (a versão até 48 px foi calibrada para o ícone
-   antigo).
+7. ~~Ícone novo~~ (feito em 30/12/2026, entra na `3.0.0`).

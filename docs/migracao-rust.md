@@ -90,8 +90,8 @@ Cada etapa termina com o app compilando e os testes passando.
 3. **Download completo** (feita em 30/12/2026): playlists, com os avisos de vídeos indisponíveis.
 4. **Resto da tela** (feita em 30/12/2026): configurações, colar sozinho, aviso do QuickTime, aviso de versão nova e
    teclado.
-5. **Ícone novo:** o `gerar_icones.py` aprende a desenhar traços. O autor do app aprova os tamanhos
-   pequenos.
+5. **Ícone novo** (feita em 30/12/2026): o `gerar_icones.py` aprende a desenhar traços. O autor do app aprovou os
+   tamanhos pequenos.
 6. **Fechamento:** remover o Python e atualizar README, CHANGELOG e CLAUDE.md.
 7. **Betas:** `v3.0.0-beta.1` testada no Windows, no Mac e no Linux. Só depois disso, juntar na
    `main` e lançar a `3.0.0`.

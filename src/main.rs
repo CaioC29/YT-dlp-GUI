@@ -75,6 +75,8 @@ fn main() -> Result<(), slint::PlatformError> {
         state.folder = folder;
     });
 
+    #[cfg(windows)]
+    use_exe_icon(&window);
     connect_options(&window);
     connect_preview(&window);
     connect_download(&window);
@@ -145,6 +147,27 @@ fn look_for_new_version(window: &MainWindow) {
                 window.set_new_version(version.into());
             });
         }
+    });
+}
+
+/// Usa na janela o ícone que está dentro do .exe (build.rs), que tem um desenho para cada tamanho.
+/// O Slint só entrega um de 64 px, e o Windows o deixa serrilhado na barra de título.
+#[cfg(windows)]
+fn use_exe_icon(window: &MainWindow) {
+    use slint::winit_030::winit::dpi::LogicalSize;
+    use slint::winit_030::winit::platform::windows::{IconExtWindows, WindowExtWindows};
+    use slint::winit_030::winit::window::Icon;
+
+    let weak = window.as_weak();
+    // A janela do Windows só existe depois que o app começa a rodar: o `await` espera por ela
+    let _ = slint::spawn_local(async move {
+        let window = weak.unwrap();
+        let Ok(native) = window.window().winit_window().await else { return };
+        let scale = native.scale_factor();
+        // 1 é o número que o build.rs dá ao ícone dentro do .exe
+        let icon = |size: u32| Icon::from_resource(1, Some(LogicalSize::new(size, size).to_physical(scale))).ok();
+        native.set_window_icon(icon(16)); // barra de título
+        native.set_taskbar_icon(icon(32)); // barra de tarefas e Alt+Tab
     });
 }
 
