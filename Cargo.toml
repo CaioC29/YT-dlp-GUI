@@ -21,7 +21,8 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] 
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # A tela. O renderer-software desenha sem placa de vídeo: abre mais rápido e em qualquer PC
-slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+# O unstable-winit-030 avisa quando a janela ganha foco, para colar o link sozinho
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
 # Internet (já traz os certificados de segurança)
 ureq = "3.6.1"
 # Extrai os .zip do ffmpeg e do Deno

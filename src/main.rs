@@ -1,6 +1,5 @@
 //! YT-dlp GUI: liga a tela (ui/window.slint) ao yt-dlp (downloader.rs).
 //!
-//! Migração em andamento (docs/migracao-rust.md): as escolhas da tela ainda não são salvas.
 //! Para testes, aceita: YT-dlp-GUI.exe [link] [pasta]
 
 // Sem a janela preta de console no .exe final
@@ -9,15 +8,21 @@
 mod downloader;
 mod settings;
 mod tools;
+mod updates;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use slint::{Image, LogicalSize, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+use slint::{Image, LogicalSize, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode};
 
-use downloader::{Canceller, Event, Outcome, Progress, Request, format_time, is_playlist_only, looks_like_url, shorten};
+use downloader::{
+    AUDIO_FORMATS, AUDIO_QUALITIES, Canceller, Event, Outcome, Progress, Request, VIDEO_FORMATS, VIDEO_QUALITIES,
+    format_time, is_playlist_only, is_unavailable, looks_like_url, may_exceed_1080p, shorten,
+};
 use settings::Settings;
 use tools::{Tools, home_dir};
 
@@ -32,9 +37,11 @@ struct State {
     settings: Settings,
     folder: PathBuf, // onde salvar os downloads
     running: Option<(Canceller, JoinHandle<()>)>,
-    saved: Option<PathBuf>,
+    saved: Vec<PathBuf>, // o que o último download salvou
     result_url: String, // link do último download
     preview_number: u64, // descarta respostas de prévias antigas
+    preview_is_playlist: Option<bool>, // None = a prévia ainda não carregou
+    last_clipboard: String, // último link colado sozinho
 }
 
 // O estado só existe na thread da tela. As outras threads nunca mexem nele: elas pedem para a
@@ -46,6 +53,11 @@ struct State {
 thread_local!(static STATE: RefCell<State> = RefCell::default());
 
 fn main() -> Result<(), slint::PlatformError> {
+    #[cfg(target_os = "linux")]
+    check_keyboard_library();
+
+    // O winit é a parte do Slint que cuida da janela em cada sistema
+    slint::BackendSelector::new().backend_name("winit".into()).select()?;
     let window = MainWindow::new()?;
     window.set_version(APP_VERSION.into());
 
@@ -63,10 +75,12 @@ fn main() -> Result<(), slint::PlatformError> {
         state.folder = folder;
     });
 
+    connect_options(&window);
     connect_preview(&window);
     connect_download(&window);
     connect_window(&window);
     start_setup(&window);
+    look_for_new_version(&window);
     window.run()
 }
 
@@ -107,7 +121,11 @@ fn start_setup(window: &MainWindow) {
                 });
                 window.set_ready(true);
                 window.set_status_visible(false);
-                window.invoke_url_edited(); // se já há um link, busca a prévia
+                if window.get_url().trim().is_empty() {
+                    paste_copied_link(&window);
+                } else {
+                    window.invoke_url_edited(false); // já há um link: busca a prévia
+                }
             }
             Err(error) => {
                 let detail = format!("Verifique sua conexão com a internet e tente de novo.\n({error})");
@@ -117,21 +135,138 @@ fn start_setup(window: &MainWindow) {
     });
 }
 
-fn show_settings(window: &MainWindow, settings: &Settings) {
-    window.set_audio(settings.mode == "Áudio");
-    window.set_video_format(settings.video_format.as_str().into());
-    window.set_video_quality(settings.video_quality.as_str().into());
-    window.set_audio_format(settings.audio_format.as_str().into());
-    window.set_audio_quality(settings.audio_quality.as_str().into());
+/// Mostra a faixa "Saiu a versão..." se houver uma versão mais nova.
+fn look_for_new_version(window: &MainWindow) {
+    let weak = window.as_weak();
+    thread::spawn(move || {
+        if let Some((version, page)) = updates::check_for_update(APP_VERSION) {
+            let _ = weak.upgrade_in_event_loop(move |window| {
+                window.set_new_version_page(page.into());
+                window.set_new_version(version.into());
+            });
+        }
+    });
+}
+
+/// Em sessões X11, o Linux precisa desta biblioteca para o teclado. Ela costuma vir com o
+/// sistema, mas, sem ela, o app fecharia sem explicar nada.
+#[cfg(target_os = "linux")]
+fn check_keyboard_library() {
+    use std::ffi::{c_char, c_int, c_void};
+    // `unsafe`: função do próprio Linux, que o Rust não tem como conferir. Ela tenta abrir a
+    // biblioteca e devolve nulo se não achar
+    unsafe extern "C" {
+        fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
+    }
+    let is_set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let uses_wayland = is_set("WAYLAND_DISPLAY") || is_set("WAYLAND_SOCKET");
+    if uses_wayland || !unsafe { dlopen(c"libxkbcommon-x11.so.0".as_ptr(), 1) }.is_null() {
+        return;
+    }
+    let text = "Falta a biblioteca libxkbcommon-x11. Instale-a pelo gerenciador de pacotes do seu Linux \
+                (no Ubuntu e no Debian: sudo apt install libxkbcommon-x11-0) e abra o app de novo.";
+    eprintln!("{text}");
+    rfd::MessageDialog::new().set_title("YT-dlp GUI").set_description(text).show();
+    std::process::exit(1);
 }
 
 // ---------------------------------------------------------------------------
-// Prévia
+// Opções
 // ---------------------------------------------------------------------------
+fn show_settings(window: &MainWindow, settings: &Settings) {
+    let model = |options: &[&str]| {
+        let items: Vec<SharedString> = options.iter().map(|option| (*option).into()).collect();
+        ModelRc::from(items.as_slice())
+    };
+    // A posição da opção salva no menu (se ela não existir mais, fica a primeira)
+    let position = |options: &[&str], saved: &str| options.iter().position(|option| *option == saved).unwrap_or(0) as i32;
+    window.set_video_formats(model(&VIDEO_FORMATS));
+    window.set_video_qualities(model(&VIDEO_QUALITIES));
+    window.set_audio_formats(model(&AUDIO_FORMATS));
+    window.set_audio_qualities(model(&AUDIO_QUALITIES));
+    window.set_audio(settings.mode == "Áudio");
+    window.set_video_format(position(&VIDEO_FORMATS, &settings.video_format));
+    window.set_video_quality(position(&VIDEO_QUALITIES, &settings.video_quality));
+    window.set_audio_format(position(&AUDIO_FORMATS, &settings.audio_format));
+    window.set_audio_quality(position(&AUDIO_QUALITIES, &settings.audio_quality));
+}
+
+fn connect_options(window: &MainWindow) {
+    window.on_may_exceed_1080p(|format, quality| {
+        may_exceed_1080p(VIDEO_FORMATS[format as usize], VIDEO_QUALITIES[quality as usize])
+    });
+
+    let weak = window.as_weak();
+    window.on_choices_changed(move || {
+        let window = weak.unwrap();
+        STATE.with_borrow_mut(|state| {
+            let settings = &mut state.settings;
+            settings.mode = if window.get_audio() { "Áudio" } else { "Vídeo" }.into();
+            settings.video_format = VIDEO_FORMATS[window.get_video_format() as usize].into();
+            settings.video_quality = VIDEO_QUALITIES[window.get_video_quality() as usize].into();
+            settings.audio_format = AUDIO_FORMATS[window.get_audio_format() as usize].into();
+            settings.audio_quality = AUDIO_QUALITIES[window.get_audio_quality() as usize].into();
+            settings::save(settings);
+        });
+    });
+
+    let weak = window.as_weak();
+    window.on_choose_folder(move || {
+        let start = STATE.with_borrow(|state| state.folder.clone());
+        if let Some(folder) = rfd::FileDialog::new().set_directory(start).pick_folder() {
+            weak.unwrap().set_folder(short_path(&folder).into());
+            STATE.with_borrow_mut(|state| {
+                state.settings.folder = folder.clone();
+                state.folder = folder;
+                settings::save(&state.settings);
+            });
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Link e prévia
+// ---------------------------------------------------------------------------
+fn paste(window: &MainWindow, text: &str) {
+    window.set_url(text.trim().into());
+    window.invoke_url_edited(false);
+}
+
+/// Se há um link copiado (e ainda não colado), cola sozinho.
+fn paste_copied_link(window: &MainWindow) {
+    let busy = STATE.with_borrow(|state| state.tools.is_none() || state.running.is_some());
+    if busy || !window.get_url().trim().is_empty() {
+        return;
+    }
+    let text = window.invoke_read_clipboard().trim().to_string();
+    let is_new = STATE.with_borrow(|state| state.last_clipboard != text);
+    if is_new && looks_like_url(&text) {
+        paste(window, &text);
+        STATE.with_borrow_mut(|state| state.last_clipboard = text);
+    }
+}
+
 fn connect_preview(window: &MainWindow) {
+    let weak = window.as_weak();
+    window.on_paste(move || {
+        let window = weak.unwrap();
+        let text = window.invoke_read_clipboard();
+        paste(&window, &text);
+    });
+
+    // Voltou para a janela: talvez tenha copiado um link no navegador
+    let weak = window.as_weak();
+    window.window().on_winit_window_event(move |_, event| {
+        if let WindowEvent::Focused(true) = event {
+            let weak = weak.clone();
+            Timer::single_shot(Duration::from_millis(50), move || paste_copied_link(&weak.unwrap()));
+        }
+        EventResult::Propagate
+    });
+
     let timer = Timer::default();
     let weak = window.as_weak();
-    window.on_url_edited(move || {
+    window.on_url_edited(move |typing| {
         let window = weak.unwrap();
         let url = window.get_url().trim().to_string();
         timer.stop();
@@ -139,6 +274,7 @@ fn connect_preview(window: &MainWindow) {
 
         let (tools, number, new_link) = STATE.with_borrow_mut(|state| {
             state.preview_number += 1;
+            state.preview_is_playlist = None;
             let new_link = state.running.is_none() && url != state.result_url;
             (state.tools.clone(), state.preview_number, new_link)
         });
@@ -149,8 +285,9 @@ fn connect_preview(window: &MainWindow) {
         if !looks_like_url(&url) {
             return;
         }
-        // Espera a pessoa parar de digitar antes de buscar a prévia
-        timer.start(TimerMode::SingleShot, Duration::from_millis(600), move || {
+        // Digitando, espera a pessoa parar antes de buscar a prévia
+        let delay = Duration::from_millis(if typing { 600 } else { 0 });
+        timer.start(TimerMode::SingleShot, delay, move || {
             load_preview(&window, tools.clone(), url.clone(), number);
         });
     });
@@ -168,7 +305,11 @@ fn load_preview(window: &MainWindow, tools: Tools, url: String, number: u64) {
                 return; // o link já mudou
             }
             match result {
-                Ok(p) => show_preview(&window, image, &shorten(&p.title, 90), &p.subtitle, &p.tag),
+                Ok(p) => {
+                    show_preview(&window, image, &shorten(&p.title, 90), &p.subtitle, &p.tag);
+                    window.set_offers_playlist(p.offers_playlist);
+                    STATE.with_borrow_mut(|state| state.preview_is_playlist = Some(p.is_playlist));
+                }
                 Err(error) => show_preview(&window, None, "Não foi possível ler este link", &error, ""),
             }
         });
@@ -181,6 +322,8 @@ fn show_preview(window: &MainWindow, image: Option<SharedPixelBuffer<Rgba8Pixel>
     window.set_preview_title(title.into());
     window.set_preview_subtitle(subtitle.into());
     window.set_preview_tag(tag.into());
+    window.set_offers_playlist(false);
+    window.set_whole_playlist(false);
     window.set_preview_visible(true);
 }
 
@@ -226,10 +369,6 @@ fn connect_download(window: &MainWindow) {
             return;
         }
         STATE.with_borrow_mut(|state| state.result_url = url.clone());
-        if is_playlist_only(&url) {
-            show_status(&window, StatusKind::Error, "Não foi possível baixar", "Esta versão ainda não baixa playlists.", 0.0);
-            return;
-        }
         start_download(&window, tools, url);
     });
 
@@ -248,12 +387,19 @@ fn connect_download(window: &MainWindow) {
 fn start_download(window: &MainWindow, tools: Tools, url: String) {
     let audio = window.get_audio();
     let (format, quality) = if audio {
-        (window.get_audio_format(), window.get_audio_quality())
+        (AUDIO_FORMATS[window.get_audio_format() as usize], AUDIO_QUALITIES[window.get_audio_quality() as usize])
     } else {
-        (window.get_video_format(), window.get_video_quality())
+        (VIDEO_FORMATS[window.get_video_format() as usize], VIDEO_QUALITIES[window.get_video_quality() as usize])
     };
-    let folder = STATE.with_borrow(|state| state.folder.clone());
-    let request = Request { url, audio, format: format.into(), quality: quality.into(), folder };
+    let (folder, preview_is_playlist) = STATE.with_borrow_mut(|state| {
+        state.saved.clear();
+        (state.folder.clone(), state.preview_is_playlist)
+    });
+    let playlist = match preview_is_playlist {
+        Some(is_playlist) => is_playlist || (window.get_offers_playlist() && window.get_whole_playlist()),
+        None => is_playlist_only(&url), // clicou antes de a prévia carregar
+    };
+    let request = Request { url, audio, format: format.into(), quality: quality.into(), folder, playlist };
     show_status(window, StatusKind::Working, "Iniciando…", "Lendo as informações do link. Isso leva alguns segundos.", -1.0);
 
     let canceller = Canceller::default();
@@ -270,7 +416,11 @@ fn show_event(window: &MainWindow, event: Event) {
     match event {
         Event::Progress(p) => {
             let fraction = p.fraction.map_or(-1.0, |f| f as f32);
-            show_status(window, StatusKind::Working, "Baixando…", &progress_detail(&p), fraction);
+            let title = match (p.index, p.count) {
+                (Some(index), Some(count)) if count > 1 => format!("Baixando {index} de {count}…"),
+                _ => "Baixando…".into(),
+            };
+            show_status(window, StatusKind::Working, &title, &progress_detail(&p), fraction);
         }
         Event::Stage(text) => {
             window.set_status_title(text.into());
@@ -285,11 +435,18 @@ fn show_event(window: &MainWindow, event: Event) {
 
 fn show_outcome(window: &MainWindow, outcome: Outcome) {
     match outcome {
-        Outcome::Saved(path) => {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let folder = short_path(path.parent().unwrap_or(&path));
-            show_status(window, StatusKind::Success, "Concluído ✓", &format!("{name}\nSalvo em {folder}"), 1.0);
-            STATE.with_borrow_mut(|state| state.saved = Some(path));
+        Outcome::Saved { files, failures } => {
+            let folder = STATE.with_borrow_mut(|state| {
+                state.saved = files.clone();
+                result_folder(&files).unwrap_or(state.folder.clone())
+            });
+            let mut detail = match &files[..] {
+                [file] => format!("{}\nSalvo em ", file.file_name().unwrap_or_default().to_string_lossy()),
+                _ => format!("{} arquivos salvos em ", files.len()),
+            };
+            detail += &short_path(&folder);
+            detail += &failures_text(&failures);
+            show_status(window, StatusKind::Success, "Concluído ✓", &detail, 1.0);
         }
         Outcome::Cancelled => {
             show_status(window, StatusKind::Cancelled, "Cancelado", "O download foi interrompido.", 0.0);
@@ -298,6 +455,27 @@ fn show_outcome(window: &MainWindow, outcome: Outcome) {
             show_status(window, StatusKind::Error, "Não foi possível baixar", &error, 0.0);
         }
     }
+}
+
+/// Explica os vídeos da playlist que não vieram (vazio se vieram todos).
+fn failures_text(failures: &[String]) -> String {
+    let all_unavailable = failures.iter().all(|reason| is_unavailable(reason));
+    match (failures, all_unavailable) {
+        ([], _) => String::new(),
+        ([_], true) => "\n1 vídeo está indisponível no YouTube (removido, privado ou bloqueado) e foi pulado.".into(),
+        (_, true) => format!(
+            "\n{} vídeos estão indisponíveis no YouTube (removidos, privados ou bloqueados) e foram pulados.",
+            failures.len()
+        ),
+        ([reason], _) => format!("\n1 vídeo não pôde ser baixado: {reason}"),
+        ([.., last], _) => format!("\n{} vídeos não puderam ser baixados. Exemplo: {last}", failures.len()),
+    }
+}
+
+/// A pasta onde ficaram todos os arquivos (numa playlist, a subpasta com o nome dela).
+fn result_folder(files: &[PathBuf]) -> Option<PathBuf> {
+    let folder = files.first()?.parent()?;
+    files.iter().all(|file| file.parent() == Some(folder)).then(|| folder.to_path_buf())
 }
 
 fn show_status(window: &MainWindow, kind: StatusKind, title: &str, detail: &str, fraction: f32) {
@@ -310,12 +488,21 @@ fn show_status(window: &MainWindow, kind: StatusKind, title: &str, detail: &str,
 
 fn progress_detail(p: &Progress) -> String {
     let mut parts = vec![shorten(&p.title, 48)];
-    parts.extend(p.speed.map(|speed| format!("{:.1} MB/s", speed / 1024.0 / 1024.0)));
+    parts.extend(p.speed.map(human_speed));
     if p.fraction.is_some_and(|fraction| fraction < 1.0) {
         parts.extend(p.eta.map(|eta| format!("{} restantes", format_time(eta))));
     }
     parts.retain(|part| !part.is_empty());
     parts.join("  ·  ")
+}
+
+fn human_speed(bytes_per_second: f64) -> String {
+    const KB: f64 = 1024.0;
+    match bytes_per_second {
+        speed if speed < KB => format!("{speed:.0} B/s"),
+        speed if speed < KB * KB => format!("{:.0} KB/s", speed / KB),
+        speed => format!("{:.1} MB/s", speed / KB / KB),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -330,15 +517,6 @@ fn connect_window(window: &MainWindow) {
     });
 
     let weak = window.as_weak();
-    window.on_choose_folder(move || {
-        let start = STATE.with_borrow(|state| state.folder.clone());
-        if let Some(folder) = rfd::FileDialog::new().set_directory(start).pick_folder() {
-            weak.unwrap().set_folder(short_path(&folder).into());
-            STATE.with_borrow_mut(|state| state.folder = folder);
-        }
-    });
-
-    let weak = window.as_weak();
     window.on_back(move || weak.unwrap().set_status_visible(false));
 
     let weak = window.as_weak();
@@ -348,13 +526,16 @@ fn connect_window(window: &MainWindow) {
         // Só limpa se ainda for o link que acabou de ser baixado: um link novo fica
         if window.get_url().trim() == STATE.with_borrow(|state| state.result_url.clone()) {
             window.set_url("".into());
-            window.invoke_url_edited();
+            window.invoke_url_edited(false);
         }
+        window.invoke_focus_link();
     });
 
     window.on_open_result(|| {
-        if let Some(path) = STATE.with_borrow(|state| state.saved.clone()) {
-            reveal_file(&path);
+        let (saved, folder) = STATE.with_borrow(|state| (state.saved.clone(), state.folder.clone()));
+        match &saved[..] {
+            [file] if file.exists() => reveal_file(file),
+            _ => open_folder(&result_folder(&saved).filter(|folder| folder.exists()).unwrap_or(folder)),
         }
     });
 
@@ -387,18 +568,48 @@ fn short_path(path: &Path) -> String {
     }
 }
 
-/// Abre a pasta já com o arquivo selecionado (quando o sistema permite).
-fn reveal_file(path: &Path) {
-    let mut command;
-    if cfg!(windows) {
-        command = std::process::Command::new("explorer");
-        command.arg("/select,").arg(path);
+/// Abre a pasta no Explorer / Finder / gerenciador de arquivos.
+fn open_folder(folder: &Path) {
+    let program = if cfg!(windows) {
+        "explorer"
     } else if cfg!(target_os = "macos") {
-        command = std::process::Command::new("open");
-        command.arg("-R").arg(path);
+        "open"
     } else {
-        command = std::process::Command::new("xdg-open");
-        command.arg(path.parent().unwrap_or(path));
+        "xdg-open"
+    };
+    let _ = Command::new(program).arg(folder).spawn();
+}
+
+/// Abre a pasta já com o arquivo selecionado (quando o sistema permite).
+fn reveal_file(file: &Path) {
+    let _ = if cfg!(windows) {
+        Command::new("explorer").arg("/select,").arg(file).spawn()
+    } else if cfg!(target_os = "macos") {
+        Command::new("open").arg("-R").arg(file).spawn()
+    } else {
+        return open_folder(file.parent().unwrap_or(file));
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explains_failures() {
+        let gone = "Este vídeo não está disponível.".to_string();
+        let other = "Este vídeo tem restrição de idade e exige login.".to_string();
+        assert_eq!(failures_text(&[]), "");
+        assert!(failures_text(&[gone.clone()]).starts_with("\n1 vídeo está indisponível"));
+        assert!(failures_text(&[gone.clone(), gone.clone()]).starts_with("\n2 vídeos estão indisponíveis"));
+        assert!(failures_text(&[gone, other.clone()]).ends_with(&format!("Exemplo: {other}")));
     }
-    let _ = command.spawn();
+
+    #[test]
+    fn finds_the_folder_of_the_result() {
+        let folder = Path::new("pasta");
+        assert_eq!(result_folder(&[folder.join("a"), folder.join("b")]), Some(folder.to_path_buf()));
+        assert_eq!(result_folder(&[folder.join("a"), folder.join("lista").join("b")]), None);
+        assert_eq!(result_folder(&[]), None);
+    }
 }

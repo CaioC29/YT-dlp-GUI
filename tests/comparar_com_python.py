@@ -33,8 +33,8 @@ if output.returncode != 0:
 rust = [json.loads(line) for line in re.findall(r"CMD (\[.*\])", output.stdout)]
 
 tools = Tools(ytdlp=Path("Y"), ffmpeg_dir=Path("F"), deno=Path("D"))
-python = [build_command(tools, Request(url, audio, fmt, quality, Path("P"), False), Path("T"))[1:]
-          for audio, fmt, quality in CASES for url in URLS]
+python = [build_command(tools, Request(url, audio, fmt, quality, Path("P"), playlist), Path("T"))[1:]
+          for audio, fmt, quality in CASES for url in URLS for playlist in (False, True)]
 
 if len(rust) != len(python):
     sys.exit(f"ERRO: {len(rust)} comandos do Rust e {len(python)} do Python")

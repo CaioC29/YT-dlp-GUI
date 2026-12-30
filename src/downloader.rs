@@ -1,6 +1,4 @@
 //! Conversa com o yt-dlp: prévia, comando, progresso e cancelamento.
-//!
-//! Falta baixar playlists: entra na etapa 3 (docs/migracao-rust.md).
 
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
@@ -18,13 +16,33 @@ use crate::tools::{
     TempDir, Tools, http_get, kill_tree, private_temp, quiet_command, remove_old_folders, run_with_timeout, use_temp,
 };
 
-#[derive(Clone)]
+// As opções que aparecem na tela, na ordem dos menus
+pub const VIDEO_FORMATS: [&str; 3] = ["MP4", "MOV", "WEBM"];
+pub const VIDEO_QUALITIES: [&str; 7] = ["Melhor disponível", "2160p (4K)", "1440p", "1080p", "720p", "480p", "360p"];
+pub const AUDIO_FORMATS: [&str; 4] = ["MP3", "M4A", "WAV", "OPUS"];
+pub const AUDIO_QUALITIES: [&str; 4] = ["Melhor disponível", "320 kbps", "192 kbps", "128 kbps"];
+
+/// "1080p" vira 1080; "Melhor disponível" vira None.
+fn height_of(quality: &str) -> Option<u32> {
+    quality.split_once('p')?.0.parse().ok()
+}
+
+/// Esta escolha pode baixar um MP4 acima de 1080p?
+///
+/// Até 1080p o YouTube oferece H.264, que abre em qualquer player. Acima disso, costuma ter só
+/// VP9 e AV1, que o QuickTime (Mac) não mostra: toca só o áudio. O MOV não entra aqui porque já
+/// dá preferência ao H.264 (veja format_args).
+pub fn may_exceed_1080p(format: &str, quality: &str) -> bool {
+    format == "MP4" && height_of(quality).is_none_or(|height| height > 1080)
+}
+
 pub struct Request {
     pub url: String,
     pub audio: bool,
     pub format: String,  // "MP4", "MP3"...
     pub quality: String, // o texto que aparece no menu
     pub folder: PathBuf,
+    pub playlist: bool,
 }
 
 /// O que o download conta para a tela.
@@ -38,7 +56,8 @@ pub enum Event {
 }
 
 pub enum Outcome {
-    Saved(PathBuf),
+    /// Numa playlist, alguns vídeos podem falhar (`failures` diz o motivo) e o resto dar certo.
+    Saved { files: Vec<PathBuf>, failures: Vec<String> },
     Cancelled,
     Failed(String),
 }
@@ -47,6 +66,8 @@ pub struct Progress {
     pub fraction: Option<f64>,
     pub speed: Option<f64>, // bytes por segundo
     pub eta: Option<f64>,   // segundos
+    pub index: Option<u64>, // posição na playlist
+    pub count: Option<u64>, // total da playlist
     pub title: String,
 }
 
@@ -55,6 +76,8 @@ pub struct Preview {
     pub subtitle: String,
     pub tag: String,
     pub thumbnail_url: Option<String>,
+    pub is_playlist: bool,     // o link é só de uma playlist
+    pub offers_playlist: bool, // o link é de um vídeo que faz parte de uma playlist
 }
 
 // ---------------------------------------------------------------------------
@@ -76,10 +99,16 @@ pub fn looks_like_url(text: &str) -> bool {
     !text.contains(' ') && host_of(text).contains('.')
 }
 
-pub fn is_playlist_only(url: &str) -> bool {
+/// O endereço tem este parâmetro preenchido? (ex.: o "list" em youtube.com/watch?v=x&list=y)
+fn has_parameter(url: &str, name: &str) -> bool {
     let query = url.split_once('?').map_or("", |(_, query)| query);
-    let has = |name: &str| query.split('&').any(|part| part.starts_with(name));
-    has("list=") && !has("v=")
+    let query = query.split('#').next().unwrap_or("");
+    query.split('&').filter_map(|part| part.split_once('=')).any(|(key, value)| key == name && !value.is_empty())
+}
+
+/// Link de playlist sem um vídeo específico (ex.: youtube.com/playlist?list=...).
+pub fn is_playlist_only(url: &str) -> bool {
+    has_parameter(url, "list") && !has_parameter(url, "v")
 }
 
 fn is_youtube(url: &str) -> bool {
@@ -87,18 +116,26 @@ fn is_youtube(url: &str) -> bool {
     host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com")
 }
 
+const PRIVATE: &str = "Este vídeo é privado.";
+const UNAVAILABLE: &str = "Este vídeo não está disponível.";
+
+/// O erro é de um vídeo que o YouTube não entrega para ninguém? (removido, privado...)
+pub fn is_unavailable(message: &str) -> bool {
+    message == PRIVATE || message == UNAVAILABLE
+}
+
 /// Traduz os erros mais comuns do yt-dlp para algo que qualquer pessoa entenda.
 fn friendly_error(message: &str) -> String {
     let checks: &[(&[&str], &str)] = &[
         (&["unsupported url"], "Este link não é suportado."),
         (&["is not a valid url"], "Isso não parece ser um link válido."),
-        (&["private video"], "Este vídeo é privado."),
+        (&["private video"], PRIVATE),
         (&["confirm your age", "age-restricted"], "Este vídeo tem restrição de idade e exige login."),
         (&["sign in to confirm", "not a bot"], "O YouTube pediu uma verificação anti-robô. Tente de novo mais tarde."),
         (&["members-only", "join this channel"], "Este vídeo é exclusivo para membros do canal."),
         (&["premieres in", "live event will begin"], "Esta transmissão ainda não começou."),
         (&["requested format is not available"], "Este formato ou qualidade não está disponível para este vídeo."),
-        (&["video unavailable", "video is unavailable", "is not available", "has been removed"], "Este vídeo não está disponível."),
+        (&["video unavailable", "video is unavailable", "is not available", "has been removed"], UNAVAILABLE),
         (&["http error 404"], "Não encontrei nada neste link."),
         (&["getaddrinfo", "timed out", "urlopen error", "connection", "network is unreachable"], "Não consegui me conectar. Verifique sua internet."),
         (&["no space left"], "Não há espaço suficiente no disco."),
@@ -155,7 +192,7 @@ fn format_args(r: &Request) -> Vec<String> {
     }
 
     // "1080p" -> "res:1080"; "Melhor disponível" -> "res"
-    let res = match r.quality.split_once('p').and_then(|(number, _)| number.parse::<u32>().ok()) {
+    let res = match height_of(&r.quality) {
         Some(height) => format!("res:{height}"),
         None => "res".to_string(),
     };
@@ -178,11 +215,19 @@ pub fn build_args(tools: &Tools, r: &Request, temp: &Path) -> Vec<String> {
     args.extend(format_args(r));
     let temp = temp.display().to_string();
     let url = normalize_url(&r.url);
+    let output = if r.playlist {
+        "%(playlist_title|Playlist)s/%(playlist_index)03d - %(title)s.%(ext)s"
+    } else {
+        "%(title)s.%(ext)s"
+    };
     args.extend(
         [
-            "--no-playlist",
+            if r.playlist { "--yes-playlist" } else { "--no-playlist" },
+            // O yt-dlp só enxerga a pasta temporária; quem leva o arquivo pronto para a pasta
+            // escolhida é o app (move_to_folder). Se ele trabalhasse na pasta escolhida,
+            // apagaria outros arquivos do mesmo vídeo (ex.: o MP4, ao baixar o MOV)
             "-P", &temp,
-            "-o", "%(title)s.%(ext)s",
+            "-o", output,
             "-N", "4",
             "--newline", "--progress", "--no-simulate",
             "--progress-template",
@@ -226,15 +271,52 @@ pub fn fetch_preview(tools: &Tools, url: &str) -> Result<Preview, String> {
     let text = |key: &str| info[key].as_str().filter(|t| !t.is_empty()).map(String::from);
 
     let channel = text("uploader").or_else(|| text("channel"));
-    let duration = info["duration"].as_f64().map(format_time);
+    if info["_type"] == "playlist" {
+        let count = info["playlist_count"].as_u64().or_else(|| Some(info["entries"].as_array()?.len() as u64));
+        return Ok(Preview {
+            title: text("title").unwrap_or_else(|| "Playlist".into()),
+            subtitle: channel.unwrap_or_default(),
+            tag: match count {
+                Some(count) if count > 0 => format!("Playlist · {count} vídeos"),
+                _ => "Playlist".into(),
+            },
+            thumbnail_url: thumbnail_of(&info),
+            is_playlist: true,
+            offers_playlist: false,
+        });
+    }
+
+    let in_playlist = has_parameter(url, "list");
+    let duration = info["duration"].as_f64().filter(|seconds| *seconds > 0.0).map(format_time);
     let subtitle: Vec<String> = [channel, duration].into_iter().flatten().collect();
-    let tag = if info["_type"] == "playlist" { "Playlist" } else { "Vídeo" };
+    let tag = match (info["is_live"] == true, in_playlist) {
+        (true, _) => "Ao vivo",
+        (_, true) => "Vídeo de uma playlist",
+        _ => "Vídeo",
+    };
     Ok(Preview {
         title: text("title").unwrap_or_else(|| "Sem título".into()),
         subtitle: subtitle.join("  ·  "),
         tag: tag.into(),
-        thumbnail_url: text("thumbnail"),
+        thumbnail_url: thumbnail_of(&info),
+        is_playlist: false,
+        offers_playlist: in_playlist,
     })
+}
+
+/// O endereço da miniatura. Numa playlist sem capa, usa a do primeiro vídeo que tiver.
+fn thumbnail_of(info: &Value) -> Option<String> {
+    if let Some(url) = info["thumbnail"].as_str() {
+        return Some(url.to_string());
+    }
+    let size = |item: &Value| (item["width"].as_i64().unwrap_or(0), item["preference"].as_i64().unwrap_or(0));
+    let largest = info["thumbnails"].as_array().and_then(|items| {
+        items.iter().filter(|item| item["url"].is_string()).max_by_key(|item| size(item))
+    });
+    match largest {
+        Some(item) => item["url"].as_str().map(String::from),
+        None => info["entries"].as_array()?.iter().find_map(thumbnail_of),
+    }
 }
 
 pub fn fetch_image(url: &str) -> Option<image::DynamicImage> {
@@ -266,7 +348,14 @@ fn parse_progress(text: &str) -> Option<Progress> {
         (_, Some(done), Some(total)) => Some((done / total).min(1.0)),
         _ => None,
     };
-    Some(Progress { fraction, speed: p.speed, eta: p.eta, title: video["title"].as_str().unwrap_or("").into() })
+    Some(Progress {
+        fraction,
+        speed: p.speed,
+        eta: p.eta,
+        index: video["playlist_index"].as_u64(),
+        count: video["n_entries"].as_u64(),
+        title: video["title"].as_str().unwrap_or("").into(),
+    })
 }
 
 fn stage_name(postprocessor: &str) -> &'static str {
@@ -281,9 +370,12 @@ fn stage_name(postprocessor: &str) -> &'static str {
 }
 
 /// Leva o arquivo pronto da pasta temporária para a escolhida, substituindo o antigo.
-fn move_to_folder(source: &Path, folder: &Path) -> std::io::Result<PathBuf> {
+fn move_to_folder(source: &Path, temp: &Path, folder: &Path) -> std::io::Result<PathBuf> {
     let name = source.file_name().ok_or(ErrorKind::InvalidInput)?;
-    let mut target = folder.join(name);
+    // Numa playlist, o caminho inclui a subpasta com o nome dela
+    let mut target = folder.join(source.strip_prefix(temp).unwrap_or(Path::new(name)));
+    let folder = target.parent().unwrap_or(folder).to_path_buf();
+    fs::create_dir_all(&folder)?;
     if fs::rename(source, &target).is_ok() {
         return Ok(target);
     }
@@ -364,7 +456,8 @@ fn run(tools: &Tools, r: &Request, canceller: &Canceller, on_event: &impl Fn(Eve
         String::from_utf8_lossy(&bytes).into_owned()
     });
 
-    let mut saved = None;
+    let mut files = Vec::new();
+    let mut failures = Vec::new();
     let stdout = child.stdout.take().expect("stdout foi pedido acima");
     for line in BufReader::new(stdout).split(b'\n') {
         let Ok(line) = line else { break };
@@ -380,32 +473,35 @@ fn run(tools: &Tools, r: &Request, canceller: &Canceller, on_event: &impl Fn(Eve
                 on_event(Event::Stage(stage_name(stage["postprocessor"].as_str().unwrap_or(""))));
             }
         } else if let Some(text) = line.strip_prefix("@@F ") {
-            let source: PathBuf = serde_json::from_str(text).map_err(|e| e.to_string())?;
-            saved = Some(
-                move_to_folder(&source, &r.folder)
-                    .map_err(|_| "Não consegui salvar o arquivo na pasta escolhida.")?,
-            );
+            let Ok(source) = serde_json::from_str::<PathBuf>(text) else { continue };
+            match move_to_folder(&source, temp.path(), &r.folder) {
+                Ok(path) => files.push(path),
+                Err(_) => failures.push("Não consegui salvar o arquivo na pasta escolhida.".to_string()),
+            }
         }
     }
 
-    let _ = child.wait();
+    let status = child.wait();
     *canceller.pid.lock().unwrap() = None;
     let errors = errors.join().unwrap_or_default();
+    failures.extend(errors.lines().filter_map(|line| line.strip_prefix("ERROR:")).map(friendly_error));
 
-    // Se o arquivo ficou pronto antes de o cancelamento chegar, vale como concluído
-    if let Some(path) = saved {
-        return Ok(Outcome::Saved(path));
-    }
-    if canceller.is_cancelled() {
+    // Se o arquivo ficou pronto antes de o cancelamento chegar, vale como concluído (numa
+    // playlist não: os vídeos que faltavam não foram baixados)
+    let finished = status.is_ok_and(|status| status.success()) || (!files.is_empty() && !r.playlist);
+    if canceller.is_cancelled() && !finished {
         return Ok(Outcome::Cancelled);
     }
-    let last = errors.lines().rev().find_map(|line| line.strip_prefix("ERROR:"));
-    Err(last.map_or("O download falhou.".into(), friendly_error))
+    if files.is_empty() {
+        return Err(failures.pop().unwrap_or_else(|| "O download falhou.".into()));
+    }
+    Ok(Outcome::Saved { files, failures })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// Imprime os comandos para o tests/comparar_com_python.py.
     #[test]
@@ -417,8 +513,11 @@ mod tests {
             (true, "MP3", "320 kbps"), (true, "WAV", "Melhor disponível"),
         ] {
             for url in ["youtu.be/abc", "https://vimeo.com/1"] {
-                let r = Request { url: url.into(), audio, format: format.into(), quality: quality.into(), folder: "P".into() };
-                println!("CMD {}", serde_json::to_string(&build_args(&tools, &r, Path::new("T"))).unwrap());
+                for playlist in [false, true] {
+                    let (url, format, quality) = (url.into(), format.into(), quality.into());
+                    let r = Request { url, audio, format, quality, folder: "P".into(), playlist };
+                    println!("CMD {}", serde_json::to_string(&build_args(&tools, &r, Path::new("T"))).unwrap());
+                }
             }
         }
     }
@@ -434,6 +533,49 @@ mod tests {
     fn links() {
         assert!(looks_like_url("youtube.com/watch?v=x") && !looks_like_url("oi tudo bem") && !looks_like_url(""));
         assert!(is_playlist_only("https://youtube.com/playlist?list=P") && !is_playlist_only("https://youtube.com/watch?v=x&list=P"));
+        assert!(!is_playlist_only("https://youtube.com/watch?v=x&list=") && !is_playlist_only("https://youtube.com/"));
         assert_eq!(shorten("ação", 3), "aç…");
+    }
+
+    #[test]
+    fn warns_about_quicktime() {
+        let warned: Vec<_> = VIDEO_QUALITIES.into_iter().filter(|quality| may_exceed_1080p("MP4", quality)).collect();
+        assert_eq!(warned, ["Melhor disponível", "2160p (4K)", "1440p"]);
+        assert!(!may_exceed_1080p("MOV", "2160p (4K)") && !may_exceed_1080p("WEBM", "Melhor disponível"));
+    }
+
+    #[test]
+    fn recognizes_unavailable_videos() {
+        assert!(is_unavailable(&friendly_error("[youtube] x: Video unavailable. This video has been removed")));
+        assert!(is_unavailable(&friendly_error("[youtube] x: Private video. Sign in")));
+        assert!(!is_unavailable(&friendly_error("unable to download: HTTP Error 404")));
+    }
+
+    #[test]
+    fn finds_the_playlist_thumbnail() {
+        let own = json!({"thumbnails": [{"url": "p", "width": 10}, {"url": "g", "width": 90}, {"width": 999}], "entries": []});
+        assert_eq!(thumbnail_of(&own).as_deref(), Some("g"));
+        let from_video = json!({"thumbnails": [], "entries": [{"title": "a"}, {"thumbnail": "v"}]});
+        assert_eq!(thumbnail_of(&from_video).as_deref(), Some("v"));
+        assert_eq!(thumbnail_of(&json!({})), None);
+    }
+
+    #[test]
+    fn moves_files_without_touching_others() {
+        let temp = TempDir::create(&std::env::temp_dir(), "teste-mover-").unwrap();
+        let (hidden, folder) = (temp.path().join("oculta"), temp.path().join("escolhida"));
+        fs::create_dir_all(hidden.join("Lista")).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Vídeo.mp4"), "antigo").unwrap();
+        fs::write(folder.join("Vídeo.mov"), "outro").unwrap();
+
+        fs::write(hidden.join("Vídeo.mp4"), "novo").unwrap();
+        let path = move_to_folder(&hidden.join("Vídeo.mp4"), &hidden, &folder).unwrap();
+        assert_eq!((path, fs::read_to_string(folder.join("Vídeo.mp4")).unwrap().as_str()), (folder.join("Vídeo.mp4"), "novo"));
+        assert_eq!(fs::read_to_string(folder.join("Vídeo.mov")).unwrap(), "outro");
+
+        let item = hidden.join("Lista").join("001 - a.mp3");
+        fs::write(&item, "x").unwrap();
+        assert_eq!(move_to_folder(&item, &hidden, &folder).unwrap(), folder.join("Lista").join("001 - a.mp3"));
     }
 }

@@ -10,18 +10,22 @@ O usuário decidiu migrar o app para Rust com Slint, na branch `prototipo-rust`,
 3.0.0. O plano, os motivos e as etapas estão em `docs/migracao-rust.md`. O resto deste arquivo
 ainda descreve a versão em Python (2.0.0), que continua na raiz até a etapa 6.
 
-**Onde paramos (30/12/2026):** etapa 1 concluída. Etapa 2 (baixar, extrair e atualizar as
-ferramentas) pronta e testada no Windows; falta passar no Mac e no Linux pelo GitHub Actions.
-Ninguém viu a tela nem baixou vídeos com o app em Rust no Mac e no Linux.
+**Onde paramos (30/12/2026):** etapas 1 a 4 concluídas. O app em Rust faz tudo o que a 2.0.0 faz, e
+playlists, cancelamento, teclado e avisos foram testados pela janela no Windows. Ninguém viu a tela
+nem baixou vídeos com ele no Mac e no Linux. A próxima é a etapa 5 (ícone novo), que precisa da
+aprovação do usuário.
 
 - **Poupe os SSDs do usuário** (pedido dele em 30/12/2026): deixe para o GitHub Actions o que
   grava muito, como o teste `installs_everything` (~250 MB de download). Aqui, use a compilação
   de desenvolvimento e gere a versão final só quando ela for necessária. Apague os dados de teste.
 - `YTDLP_GUI_DIR` troca a pasta de dados do app: use nos testes, para não mexer na do usuário.
-
 - Para testar pela janela no Windows, sem mexer no mouse: abra o app com `[link] [pasta]`, clique
   pelo nome dos botões com UI Automation (PowerShell) e tire prints com `PrintWindow`. Os menus de
-  formato e qualidade não aceitam esse clique: use `PostMessage`.
+  formato e qualidade não aceitam esse clique: mande teclas com `PostMessage` (Tab e setas).
+  Playlists de teste: `PL6IaIsEjSbf96XFRuNccS_RuEXwNdsoEu` (4 vídeos) e
+  `PLRfY4Rc-GWzhdCvSPR7aTV0PJjjiSAGMs` (8, com 2 indisponíveis).
+- O colar sozinho é testado no GitHub Actions (`.github/testar_colar.ps1`), porque o teste troca o
+  que está na área de transferência.
 - O `gh` não está instalado. Sem login, a API do GitHub não mostra os logs do Actions, só os
   avisos (`check-runs/<id>/annotations`). Por isso o `release.yml` manda os erros de abertura
   para lá.

@@ -98,11 +98,22 @@ jobs:
               cp target/release/YT-dlp-GUI "saida/${{ matrix.arquivo }}" ;;
           esac
 
-      # O Linux do GitHub não tem interface gráfica. Num computador comum, esta biblioteca
-      # (teclado no X11) costuma já vir com o sistema
+      # O Linux do GitHub não tem interface gráfica nem esta biblioteca (teclado no X11), que
+      # costuma já vir com o sistema. Antes de instalá-la, confere se o app avisa que ela falta
       - name: Preparar a tela virtual (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y xvfb libxkbcommon-x11-0
+        run: |
+          sudo apt-get install -y xvfb
+          if ldconfig -p | grep -q libxkbcommon-x11; then
+            echo "::warning::A libxkbcommon-x11 já estava instalada: não deu para testar o aviso."
+          else
+            timeout 20 xvfb-run -a target/release/YT-dlp-GUI > falta.txt 2>&1 || true
+            if ! grep -q "Falta a biblioteca libxkbcommon-x11" falta.txt; then
+              echo "::error::O app não avisou que falta a libxkbcommon-x11: $(tr '\n' ' ' < falta.txt | cut -c1-900)"
+              exit 1
+            fi
+          fi
+          sudo apt-get install -y libxkbcommon-x11-0
 
       # Abre o app e confere se ele continua aberto depois de 10 segundos
       - name: Abrir o app
@@ -119,6 +130,13 @@ jobs:
             exit 1
           fi
           kill "$app"
+
+      # Usa as ferramentas baixadas lá em cima
+      - name: Testar o colar sozinho (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          export YTDLP_GUI_DIR="$RUNNER_TEMP/ferramentas"
+          powershell -ExecutionPolicy Bypass -File .github/testar_colar.ps1 target/release/YT-dlp-GUI.exe
 
       - uses: actions/upload-artifact@v7
         with:

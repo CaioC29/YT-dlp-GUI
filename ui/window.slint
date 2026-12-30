@@ -41,26 +41,46 @@ component Card inherits Rectangle {
     border-color: Theme.border;
 }
 
+// A parte que clica de todos os botões: mouse, teclado (Tab, Enter e Espaço) e leitor de tela
+component Clickable inherits FocusScope {
+    in property <string> label;
+    out property <bool> hover: touch.has-hover;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    focus-on-click: false; // o contorno de foco é só para quem usa o teclado
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == Key.Space) {
+            root.clicked();
+            return accept;
+        }
+        return reject;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component Button inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
     in property <length> font-size: 13px;
     callback clicked;
 
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-
     height: 40px;
     border-radius: 10px;
-    border-width: root.primary ? 0px : 1px;
-    border-color: Theme.border;
+    border-width: click.has-focus ? 2px : root.primary ? 0px : 1px;
+    border-color: click.has-focus ? Theme.accent-text : Theme.border;
     background: root.primary
-        ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
-        : (touch.has-hover ? Theme.field-hover : Theme.field);
+        ? (click.hover ? Theme.accent-hover : Theme.accent)
+        : (click.hover ? Theme.field-hover : Theme.field);
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
+    click := Clickable {
+        label: root.text;
         clicked => { root.clicked(); }
     }
     HorizontalLayout {
@@ -77,41 +97,87 @@ component Button inherits Rectangle {
 
 component Dropdown inherits Rectangle {
     in property <[string]> options;
-    in-out property <string> value;
+    in-out property <int> index;
+    callback chosen;
 
-    accessible-role: combobox;
-    accessible-label: root.value;
-    accessible-action-default => { popup.show(); }
+    function choose(index: int) {
+        if (index >= 0 && index < root.options.length && index != root.index) {
+            root.index = index;
+            root.chosen();
+        }
+    }
 
     height: 40px;
     horizontal-stretch: 1;
     border-radius: 10px;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.accent-text;
     background: touch.has-hover ? Theme.field-hover : Theme.field;
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { popup.show(); }
+    focus := FocusScope {
+        accessible-role: combobox;
+        accessible-label: root.options[root.index];
+        accessible-action-default => { popup.show(); }
+        focus-on-click: false;
+        // As setas trocam a opção sem abrir o menu
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) {
+                root.choose(root.index + 1);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.choose(root.index - 1);
+                return accept;
+            }
+            if (event.text == Key.Return || event.text == Key.Space) {
+                popup.show();
+                return accept;
+            }
+            return reject;
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { popup.show(); }
+        }
     }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        Label { text: root.value; font-weight: 400; horizontal-stretch: 1; }
+        Label { text: root.options[root.index]; font-weight: 400; horizontal-stretch: 1; }
         Label { text: "▼"; color: Theme.muted; font-size: 9px; }
     }
     popup := PopupWindow {
         y: root.height + 4px;
         width: root.width;
+        forward-focus: keys;
         Card {
             border-radius: 10px;
+            keys := FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.DownArrow) {
+                        root.choose(root.index + 1);
+                        return accept;
+                    }
+                    if (event.text == Key.UpArrow) {
+                        root.choose(root.index - 1);
+                        return accept;
+                    }
+                    if (event.text == Key.Return || event.text == Key.Space || event.text == Key.Escape) {
+                        popup.close();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
             VerticalLayout {
                 padding: 4px;
-                for option in root.options: Rectangle {
+                for option[i] in root.options: Rectangle {
                     height: 32px;
                     border-radius: 6px;
-                    background: item.has-hover ? Theme.field-hover : transparent;
+                    background: item.has-hover || i == root.index ? Theme.field-hover : transparent;
                     item := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.value = option; }
+                        clicked => { root.choose(i); }
                     }
                     Label { x: 10px; text: option; font-weight: 400; }
                 }
@@ -126,18 +192,55 @@ component Segment inherits Rectangle {
     in property <bool> selected;
     callback clicked;
 
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-
     horizontal-stretch: 1;
     border-radius: 8px;
-    background: root.selected ? Theme.accent : touch.has-hover ? Theme.field-hover : transparent;
-    touch := TouchArea {
-        mouse-cursor: pointer;
+    border-width: click.has-focus ? 2px : 0px;
+    border-color: Theme.accent-text;
+    background: root.selected ? Theme.accent : click.hover ? Theme.field-hover : transparent;
+    click := Clickable {
+        label: root.text;
         clicked => { root.clicked(); }
     }
     Label { text: root.text; }
+}
+
+// Chave liga/desliga com um texto ao lado
+component Switch inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+
+    height: 26px;
+    click := Clickable {
+        label: root.text;
+        accessible-role: switch;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+        clicked => { root.checked = !root.checked; }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 38px;
+                height: 20px;
+                border-radius: 10px;
+                border-width: click.has-focus ? 2px : 0px;
+                border-color: Theme.accent-text;
+                background: root.checked ? Theme.accent : Theme.border;
+                Rectangle {
+                    x: root.checked ? 20px : 2px;
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: Theme.text;
+                    animate x { duration: 120ms; easing: ease-out; }
+                }
+            }
+        }
+        Label { text: root.text; font-weight: 400; }
+    }
 }
 
 export component MainWindow inherits Window {
@@ -150,13 +253,22 @@ export component MainWindow inherits Window {
     in property <string> preview-title;
     in property <string> preview-subtitle;
     in property <string> preview-tag;
+    in property <bool> offers-playlist; // o vídeo do link faz parte de uma playlist
+    in-out property <bool> whole-playlist;
 
+    in property <[string]> video-formats;
+    in property <[string]> video-qualities;
+    in property <[string]> audio-formats;
+    in property <[string]> audio-qualities;
     in-out property <bool> audio;
-    in-out property <string> video-format: "MP4";
-    in-out property <string> video-quality: "1080p";
-    in-out property <string> audio-format: "MP3";
-    in-out property <string> audio-quality: "Melhor disponível";
+    in-out property <int> video-format; // a posição da opção escolhida em cada menu
+    in-out property <int> video-quality;
+    in-out property <int> audio-format;
+    in-out property <int> audio-quality;
     in property <string> folder;
+
+    in property <string> new-version; // vazio = o app está atualizado
+    in property <string> new-version-page;
 
     in property <bool> ready; // as ferramentas (yt-dlp, ffmpeg e Deno) estão prontas
     in property <bool> status-visible;
@@ -165,7 +277,10 @@ export component MainWindow inherits Window {
     in property <string> status-detail;
     in property <float> status-fraction: -1; // de 0 a 1; negativo = não dá para saber
 
-    callback url-edited;
+    callback url-edited(typing: bool); // digitando, espera a pessoa parar antes de buscar a prévia
+    callback paste;
+    callback choices-changed;
+    pure callback may-exceed-1080p(format: int, quality: int) -> bool;
     callback choose-folder;
     callback download;
     callback cancel;
@@ -173,6 +288,22 @@ export component MainWindow inherits Window {
     callback open-result;
     callback download-another;
     callback content-height-changed(length);
+
+    // O que está na área de transferência. O Slint só cola em campos de texto, então cola num
+    // campo escondido e lê o que apareceu nele
+    public function read-clipboard() -> string {
+        clipboard.text = "";
+        clipboard.paste();
+        return clipboard.text;
+    }
+    public function focus-link() {
+        input.focus();
+    }
+    clipboard := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+    }
 
     property <color> status-color: root.status-kind == StatusKind.success ? Theme.success
         : root.status-kind == StatusKind.error ? Theme.error
@@ -218,11 +349,26 @@ export component MainWindow inherits Window {
             }
         }
 
+        if root.new-version != "": Card {
+            border-radius: 12px;
+            border-color: Theme.accent;
+            HorizontalLayout {
+                padding: 10px;
+                padding-left: 18px;
+                Label { text: "Saiu a versão " + root.new-version; horizontal-stretch: 1; }
+                Button {
+                    text: "Baixar nova versão";
+                    primary: true;
+                    clicked => { Platform.open-url(root.new-version-page); }
+                }
+            }
+        }
+
         Card {
             VerticalLayout {
                 padding: 16px;
                 spacing: 8px;
-                Label { text: "Link do vídeo"; }
+                Label { text: "Link do vídeo ou playlist"; }
                 HorizontalLayout {
                     spacing: 8px;
                     Rectangle {
@@ -249,41 +395,44 @@ export component MainWindow inherits Window {
                             font-size: 13px;
                             selection-background-color: Theme.accent;
                             accessible-role: text-input;
-                            accessible-label: "Link do vídeo";
-                            edited => { root.url-edited(); }
+                            accessible-label: "Link do vídeo ou playlist";
+                            edited => { root.url-edited(true); }
                             accepted => { root.download(); }
                         }
                     }
                     Button {
                         text: "Colar";
-                        clicked => {
-                            input.select-all();
-                            input.paste();
-                            root.url-edited();
-                        }
+                        clicked => { root.paste(); }
                     }
                 }
                 if root.preview-visible: Rectangle {
                     background: Theme.field;
                     border-radius: 12px;
-                    HorizontalLayout {
+                    VerticalLayout {
                         padding: 12px;
-                        spacing: 12px;
-                        Image {
-                            source: root.preview-image;
-                            width: 128px;
-                            height: 72px;
-                        }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 3px;
-                            Label { text: root.preview-title; wrap: word-wrap; }
-                            Hint { text: root.preview-subtitle; }
-                            if root.preview-tag != "": Hint {
-                                text: root.preview-tag;
-                                color: Theme.accent-text;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Image {
+                                source: root.preview-image;
+                                width: 128px;
+                                height: 72px;
                             }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 3px;
+                                Label { text: root.preview-title; wrap: word-wrap; }
+                                Hint { text: root.preview-subtitle; }
+                                if root.preview-tag != "": Hint {
+                                    text: root.preview-tag;
+                                    color: Theme.accent-text;
+                                }
+                            }
+                        }
+                        if root.offers-playlist: Switch {
+                            text: "Baixar a playlist inteira";
+                            checked <=> root.whole-playlist;
                         }
                     }
                 }
@@ -301,8 +450,8 @@ export component MainWindow inherits Window {
                     border-radius: 10px;
                     HorizontalLayout {
                         padding: 3px;
-                        Segment { text: "Vídeo"; selected: !root.audio; clicked => { root.audio = false; } }
-                        Segment { text: "Áudio"; selected: root.audio; clicked => { root.audio = true; } }
+                        Segment { text: "Vídeo"; selected: !root.audio; clicked => { root.audio = false; root.choices-changed(); } }
+                        Segment { text: "Áudio"; selected: root.audio; clicked => { root.audio = true; root.choices-changed(); } }
                     }
                 }
                 HorizontalLayout {
@@ -313,8 +462,16 @@ export component MainWindow inherits Window {
                         preferred-width: 0px; // as duas colunas com a mesma largura
                         spacing: 4px;
                         Label { text: "Formato"; }
-                        if !root.audio: Dropdown { options: ["MP4", "MOV", "WEBM"]; value <=> root.video-format; }
-                        if root.audio: Dropdown { options: ["MP3", "M4A", "WAV", "OPUS"]; value <=> root.audio-format; }
+                        if !root.audio: Dropdown {
+                            options: root.video-formats;
+                            index <=> root.video-format;
+                            chosen => { root.choices-changed(); }
+                        }
+                        if root.audio: Dropdown {
+                            options: root.audio-formats;
+                            index <=> root.audio-format;
+                            chosen => { root.choices-changed(); }
+                        }
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
@@ -323,14 +480,19 @@ export component MainWindow inherits Window {
                         spacing: 4px;
                         Label { text: "Qualidade"; }
                         if !root.audio: Dropdown {
-                            options: ["Melhor disponível", "2160p (4K)", "1440p", "1080p", "720p", "480p", "360p"];
-                            value <=> root.video-quality;
+                            options: root.video-qualities;
+                            index <=> root.video-quality;
+                            chosen => { root.choices-changed(); }
                         }
                         if root.audio: Dropdown {
-                            options: ["Melhor disponível", "320 kbps", "192 kbps", "128 kbps"];
-                            value <=> root.audio-quality;
+                            options: root.audio-qualities;
+                            index <=> root.audio-quality;
+                            chosen => { root.choices-changed(); }
                         }
                     }
+                }
+                if !root.audio && root.may-exceed-1080p(root.video-format, root.video-quality): Hint {
+                    text: "Acima de 1080p, o vídeo pode não abrir no QuickTime (Mac). Use o VLC ou escolha 1080p.";
                 }
                 HorizontalLayout {
                     spacing: 8px;
