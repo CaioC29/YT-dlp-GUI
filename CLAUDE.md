@@ -10,10 +10,14 @@ O usuário decidiu migrar o app para Rust com Slint, na branch `prototipo-rust`,
 3.0.0. O plano, os motivos e as etapas estão em `docs/migracao-rust.md`. O resto deste arquivo
 ainda descreve a versão em Python (2.0.0), que continua na raiz até a etapa 6.
 
-**Onde paramos (30/12/2026):** etapa 1 concluída. O app compila, passa nos testes e abre nos três
-sistemas pelo GitHub Actions, mas ninguém viu a tela nem baixou nada com ele no Mac e no Linux.
-A próxima é a etapa 2 (baixar e atualizar as ferramentas), ainda não começada. Falta perguntar ao
-usuário se pode começá-la com commits e envios para a branch.
+**Onde paramos (30/12/2026):** etapa 1 concluída. Etapa 2 (baixar, extrair e atualizar as
+ferramentas) pronta e testada no Windows; falta passar no Mac e no Linux pelo GitHub Actions.
+Ninguém viu a tela nem baixou vídeos com o app em Rust no Mac e no Linux.
+
+- **Poupe os SSDs do usuário** (pedido dele em 30/12/2026): deixe para o GitHub Actions o que
+  grava muito, como o teste `installs_everything` (~250 MB de download). Aqui, use a compilação
+  de desenvolvimento e gere a versão final só quando ela for necessária. Apague os dados de teste.
+- `YTDLP_GUI_DIR` troca a pasta de dados do app: use nos testes, para não mexer na do usuário.
 
 - Para testar pela janela no Windows, sem mexer no mouse: abra o app com `[link] [pasta]`, clique
   pelo nome dos botões com UI Automation (PowerShell) e tire prints com `PrintWindow`. Os menus de

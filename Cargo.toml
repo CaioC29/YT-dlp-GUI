@@ -10,6 +10,8 @@ name = "YT-dlp-GUI"
 path = "src/main.rs"
 
 [dependencies]
+# A data de hoje (o yt-dlp é atualizado uma vez por dia)
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 # Miniaturas da prévia
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # Janelas do sistema: escolher a pasta e perguntar antes de sair. Sem as opções padrão, porque
@@ -22,6 +24,18 @@ serde_json = "1.0.157"
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
 # Internet (já traz os certificados de segurança)
 ureq = "3.6.1"
+# Extrai os .zip do ffmpeg e do Deno
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# O ffmpeg para Linux vem em .tar.xz
+[target.'cfg(target_os = "linux")'.dependencies]
+tar = "0.4.47"
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
+
+# Os testes da extração do .tar.xz rodam em todos os sistemas
+[dev-dependencies]
+tar = "0.4.47"
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz", "encoder"] }
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem"] }
@@ -29,6 +43,11 @@ windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem"] }
 [build-dependencies]
 slint-build = "1.19.1"
 winresource = "0.1.34"
+
+# Para desenvolver: sem informações de depuração, que gravavam vários GB no disco a cada
+# compilação completa. Os erros continuam mostrando o arquivo e a linha
+[profile.dev]
+debug = false
 
 # Para o app final: menor tamanho possível, sem informações de depuração
 [profile.release]

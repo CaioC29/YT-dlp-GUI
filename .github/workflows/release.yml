@@ -68,6 +68,19 @@ jobs:
       - name: Testar
         run: cargo test --locked
 
+      # Baixa o yt-dlp, o ffmpeg e o Deno (~250 MB) e confere se eles rodam neste sistema
+      - name: Testar o download das ferramentas
+        run: |
+          export YTDLP_GUI_DIR="$RUNNER_TEMP/ferramentas"
+          if cargo test --locked installs_everything -- --ignored --nocapture > ferramentas.txt 2>&1; then
+            cat ferramentas.txt
+            echo "::notice::$(grep -iE 'version|^deno|^20|atualização' ferramentas.txt | cut -c1-60 | tr '\n\r' '| ')"
+          else
+            cat ferramentas.txt
+            echo "::error::$(tail -n 15 ferramentas.txt | tr '\n\r' '  ' | cut -c1-900)"
+            exit 1
+          fi
+
       - name: Compilar
         run: cargo build --release --locked
 

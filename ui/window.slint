@@ -158,6 +158,7 @@ export component MainWindow inherits Window {
     in-out property <string> audio-quality: "Melhor disponível";
     in property <string> folder;
 
+    in property <bool> ready; // as ferramentas (yt-dlp, ffmpeg e Deno) estão prontas
     in property <bool> status-visible;
     in property <StatusKind> status-kind;
     in property <string> status-title;
@@ -391,8 +392,8 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     alignment: end;
                     spacing: 8px;
-                    if root.status-kind == StatusKind.working: Button { text: "Cancelar"; clicked => { root.cancel(); } }
-                    if root.status-kind == StatusKind.error || root.status-kind == StatusKind.cancelled: Button {
+                    if root.ready && root.status-kind == StatusKind.working: Button { text: "Cancelar"; clicked => { root.cancel(); } }
+                    if root.ready && (root.status-kind == StatusKind.error || root.status-kind == StatusKind.cancelled): Button {
                         text: "Voltar";
                         clicked => { root.back(); }
                     }

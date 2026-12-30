@@ -9,11 +9,14 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::tools::{TempDir, Tools, private_temp, quiet_command, use_temp};
+use crate::tools::{
+    TempDir, Tools, http_get, kill_tree, private_temp, quiet_command, remove_old_folders, run_with_timeout, use_temp,
+};
 
 #[derive(Clone)]
 pub struct Request {
@@ -208,11 +211,12 @@ pub fn fetch_preview(tools: &Tools, url: &str) -> Result<Preview, String> {
     command
         .args(base_args(tools))
         .args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings"])
-        .args(["--extractor-args", "youtube:player_skip=js", "--", &normalize_url(url)])
-        .stdin(Stdio::null());
+        .args(["--extractor-args", "youtube:player_skip=js", "--", &normalize_url(url)]);
     use_temp(&mut command, &temp);
 
-    let output = command.output().map_err(|e| format!("Não consegui iniciar o yt-dlp: {e}"))?;
+    let output = run_with_timeout(command, Duration::from_secs(90))
+        .map_err(|e| format!("Não consegui iniciar o yt-dlp: {e}"))?
+        .ok_or("Demorou demais para ler o link.")?;
     if !output.status.success() {
         let text = String::from_utf8_lossy(&output.stderr);
         let error = text.lines().rev().find_map(|line| line.strip_prefix("ERROR:"));
@@ -234,7 +238,7 @@ pub fn fetch_preview(tools: &Tools, url: &str) -> Result<Preview, String> {
 }
 
 pub fn fetch_image(url: &str) -> Option<image::DynamicImage> {
-    let bytes = ureq::get(url).call().ok()?.body_mut().read_to_vec().ok()?;
+    let bytes = http_get(url).ok()?.read_to_vec().ok()?;
     image::load_from_memory(&bytes).ok()
 }
 
@@ -314,20 +318,15 @@ impl Canceller {
 
     /// Encerra o yt-dlp e o que ele tiver aberto (ffmpeg, Deno).
     fn kill(&self) {
-        let Some(pid) = *self.pid.lock().unwrap() else { return };
-        let pid = pid.to_string();
-        let mut command = if cfg!(windows) {
-            let mut command = quiet_command("taskkill");
-            command.args(["/T", "/F", "/PID", &pid]);
-            command
-        } else {
-            let mut command = quiet_command("kill");
-            command.args(["-TERM", "--", &format!("-{pid}")]);
-            command
-        };
-        let _ = command.stdout(Stdio::null()).stderr(Stdio::null()).status();
+        if let Some(pid) = *self.pid.lock().unwrap() {
+            kill_tree(pid);
+        }
     }
 }
+
+/// Começo do nome da pasta oculta, dentro da pasta escolhida, onde ficam os arquivos incompletos.
+/// Ela fica ali para estar no mesmo disco: mover o arquivo pronto é instantâneo, até em HD externo.
+const TEMP_PREFIX: &str = ".yt-dlp-gui-";
 
 /// Faz o download inteiro. Demora, então deve rodar em outra thread.
 pub fn download(tools: &Tools, r: &Request, canceller: &Canceller, on_event: impl Fn(Event)) {
@@ -337,7 +336,8 @@ pub fn download(tools: &Tools, r: &Request, canceller: &Canceller, on_event: imp
 
 fn run(tools: &Tools, r: &Request, canceller: &Canceller, on_event: &impl Fn(Event)) -> Result<Outcome, String> {
     // As duas pastas se apagam sozinhas no fim desta função (veja TempDir)
-    let temp = TempDir::create(&r.folder, ".yt-dlp-gui-").map_err(|error| match error.kind() {
+    remove_old_folders(&r.folder, TEMP_PREFIX);
+    let temp = TempDir::create(&r.folder, TEMP_PREFIX).map_err(|error| match error.kind() {
         ErrorKind::PermissionDenied => "Sem permissão para salvar na pasta escolhida.",
         _ => "Não consegui usar a pasta escolhida. Ela ainda existe?",
     })?;
@@ -347,7 +347,6 @@ fn run(tools: &Tools, r: &Request, canceller: &Canceller, on_event: &impl Fn(Eve
     let mut command = quiet_command(&tools.ytdlp);
     command
         .args(build_args(tools, r, temp.path()))
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     use_temp(&mut command, &private);

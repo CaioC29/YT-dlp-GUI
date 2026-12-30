@@ -72,6 +72,8 @@ src/updates.rs     aviso de versão nova
 - **Linux com X11:** sem a biblioteca `libxkbcommon-x11`, o app fecha sozinho ao abrir, sem
   explicar. Confirmado no GitHub Actions, que não tem interface gráfica. Ela costuma vir com o
   sistema, mas o app precisa avisar quando faltar (etapa 4), e o README deve citá-la.
+- **IPv6 lento:** na conexão do autor, o site do ffmpeg levou 9 minutos pelo IPv6 e segundos pelo
+  IPv4. O app tenta o IPv4 primeiro e usa o IPv6 só se ele falhar (`tools::http_get`).
 - **`.app` do Mac:** o PyInstaller montava sozinho. Agora um script pequeno faz isso, incluindo a
   assinatura local (`codesign -s -`), que não substitui a paga.
 - **Tudo o que o CLAUDE.md registra como aprendido** vale aqui: só IPv4, `-N 4`, pasta temporária
