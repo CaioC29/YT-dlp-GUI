@@ -12,10 +12,11 @@ código está na tag `v2.0.0`.
 A migração para Rust está na branch `prototipo-rust` e vai sair como **3.0.0**. O plano e os
 motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
 
-1. Lançar a `v3.0.0-beta.1` (criar e enviar a tag, com o ok do usuário).
-2. O usuário testa no Windows e no Mac, e o amigo dele no Linux. Ninguém ainda viu a tela nem
+1. ~~Lançar a `v3.0.0-beta.1`~~ (publicada em 30/12/2026, como pre-release).
+2. **Esperando:** o usuário testa no Windows e no Mac, e amigos dele no Linux. Se algo falhar,
+   corrigir e lançar uma `beta.2`. Ninguém ainda viu a tela nem
    baixou vídeos com a versão em Rust no Mac e no Linux.
-3. Juntar na `main` e lançar a `3.0.0`. O README da `main` continua o da 2.0.0 até lá.
+3. Com os testes aprovados e o ok do usuário, juntar na `main` e lançar a `3.0.0`. O README da `main` continua o da 2.0.0 até lá.
 
 ## Prioridades do usuário (guiam todas as decisões)
 
