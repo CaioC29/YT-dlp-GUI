@@ -1,0 +1,4 @@
+# No Windows, põe dentro do .exe a parte do Visual C++ que o Rust usa (VCRUNTIME140.dll).
+# Sem isso, o app não abre num computador que nunca instalou esse componente.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

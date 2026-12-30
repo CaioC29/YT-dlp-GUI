@@ -4,6 +4,21 @@ App com interface gráfica para baixar vídeos e áudios com o yt-dlp. É a v2 d
 [Script_YT-dlp](https://github.com/CaioC29/Script_YT-dlp) (um `.bat` com menu), que tem
 um tutorial no YouTube apontando para ele. Converse com o usuário em português.
 
+## Migração para Rust (em andamento desde 29/12/2026)
+
+O usuário decidiu migrar o app para Rust com Slint, na branch `prototipo-rust`, para lançar como
+3.0.0. O plano, os motivos e as etapas estão em `docs/migracao-rust.md`. O resto deste arquivo
+ainda descreve a versão em Python (2.0.0), que continua na raiz até a etapa 6.
+
+- Rodar: `cargo run`. Testar: `cargo test`. Versão final: `cargo build --release` (~1 a 2 min).
+  O `rust-toolchain.toml` já escolhe o compilador certo (MSVC no Windows).
+- `tests/comparar_com_python.py` confere se o Rust monta os mesmos comandos do yt-dlp.
+- `.cargo/config.toml` embute o Visual C++ no `.exe`; `.github/conferir_dlls.ps1` confere.
+- O `rfd` fica sem as opções padrão: elas exigiriam a biblioteca do Wayland no Linux.
+- A licença gratuita do Slint exige o selo dele no README (etapa 6).
+- O ícone novo (`assets/ytdpl_icon.svg`) mudou em 29/12/2026, a pedido do usuário: fundo azul
+  `#5865f2`, seta branca e menor. O fundo mais claro para tamanhos pequenos não é mais preciso.
+
 ## Prioridades do usuário (guiam todas as decisões)
 
 1. Simples para quem usa: um arquivo, dois cliques, sem instalar nada.

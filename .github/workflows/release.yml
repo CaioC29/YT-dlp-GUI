@@ -1,24 +1,26 @@
-# Compila o app para Windows, macOS e Linux e publica uma Release no GitHub.
+# Testa e compila o app para Windows, macOS e Linux e, nas tags, publica uma Release.
 #
 # Como lançar uma versão nova:
-#   1. Mude APP_VERSION em app.py (ex.: "2.0.0"), escreva a seção "## 2.0.0" no
+#   1. Mude a "version" no Cargo.toml (ex.: "3.0.0"), escreva a seção "## 3.0.0" no
 #      CHANGELOG.md (ela vira o texto da Release) e faça o commit
-#   2. Crie e envie a tag com o mesmo número:  git tag v2.0.0  e  git push origin v2.0.0
-#   3. Em uns 10 minutos, a Release aparece na página do projeto, com os 3 arquivos
-#      (tags com hífen, como v2.0.0-beta.1, saem marcadas como "Pre-release")
+#   2. Crie e envie a tag com o mesmo número:  git tag v3.0.0  e  git push origin v3.0.0
+#   3. Alguns minutos depois, a Release aparece na página do projeto, com os 3 arquivos
+#      (tags com hífen, como v3.0.0-beta.1, saem marcadas como "Pre-release")
 #
-# Para só testar a compilação, sem publicar nada: aba Actions > "Compilar e publicar"
-# > Run workflow. Os arquivos ficam no fim da página da execução, em "Artifacts".
+# A cada envio de código, ele testa e compila sem publicar nada. Os arquivos ficam na aba
+# Actions, no fim da página da execução, em "Artifacts".
 
 name: Compilar e publicar
 
 on:
   push:
+    branches: ["**"]
     tags: ["v*"]
+    paths-ignore: ["**.md"]  # só texto mudou: não precisa compilar (não vale para as tags)
   workflow_dispatch:
 
 permissions:
-  contents: write  # necessário para criar a Release
+  contents: read
 
 jobs:
   # Para logo no começo se faltar algo, antes de compilar
@@ -27,12 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Conferir APP_VERSION e CHANGELOG.md
+      - name: Conferir a versão e o CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           versao="${GITHUB_REF_NAME#v}"
-          if ! grep -qF "APP_VERSION = \"$versao\"" app.py; then
-            echo "::error::A tag $GITHUB_REF_NAME não bate com APP_VERSION em app.py. Mude para APP_VERSION = \"$versao\"."
+          if ! grep -qF "version = \"$versao\" #" Cargo.toml; then
+            echo "::error::A tag $GITHUB_REF_NAME não bate com a version do Cargo.toml. Mude para version = \"$versao\"."
             exit 1
           fi
           if ! python3 .github/notas_da_versao.py "$versao"; then
@@ -53,33 +55,48 @@ jobs:
           - os: ubuntu-22.04       # versão mais antiga: o executável roda em mais distribuições
             arquivo: YT-dlp-GUI-Linux
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-
-      - name: Instalar o Tk (Linux)
+      - name: Instalar o que a compilação usa (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libtk8.6
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev xvfb
 
-      - name: Instalar as dependências
-        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Testar
+        run: cargo test --locked
 
       - name: Compilar
-        run: python build.py
+        run: cargo build --release --locked
 
       - name: Preparar o arquivo final
-        shell: bash
         run: |
           mkdir saida
           case "$RUNNER_OS" in
-            Windows) cp dist/YT-dlp-GUI.exe "saida/${{ matrix.arquivo }}" ;;
-            # O .app é uma pasta; o ditto compacta mantendo o que o macOS precisa
-            macOS)   ditto -c -k --keepParent dist/YT-dlp-GUI.app "saida/${{ matrix.arquivo }}" ;;
-            Linux)   cp dist/YT-dlp-GUI "saida/${{ matrix.arquivo }}" ;;
+            Windows)
+              powershell -File .github/conferir_dlls.ps1 target/release/YT-dlp-GUI.exe
+              cp target/release/YT-dlp-GUI.exe "saida/${{ matrix.arquivo }}" ;;
+            macOS)
+              bash .github/empacotar_mac.sh "saida/${{ matrix.arquivo }}" ;;
+            Linux)
+              ldd target/release/YT-dlp-GUI  # as bibliotecas que o app pede ao sistema
+              cp target/release/YT-dlp-GUI "saida/${{ matrix.arquivo }}" ;;
           esac
+
+      # Abre o app e confere se ele continua aberto depois de 10 segundos
+      - name: Abrir o app
+        run: |
+          case "$RUNNER_OS" in
+            Windows) target/release/YT-dlp-GUI.exe & ;;
+            macOS)   target/YT-dlp-GUI.app/Contents/MacOS/YT-dlp-GUI & ;;
+            Linux)   xvfb-run -a target/release/YT-dlp-GUI & ;;
+          esac
+          app=$!
+          sleep 10
+          kill -0 "$app" || { echo "::error::O app fechou sozinho ao abrir."; exit 1; }
+          kill "$app"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -90,6 +107,8 @@ jobs:
     needs: compilar
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # necessário para criar a Release
     steps:
       - uses: actions/checkout@v7
 
@@ -102,7 +121,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Versões com hífen (v2.0.0-beta.1, v2.1.0-rc.1...) saem como "Pre-release"
+          # Versões com hífen (v3.0.0-beta.1, v3.1.0-rc.1...) saem como "Pre-release"
           extra=""
           case "$GITHUB_REF_NAME" in *-*) extra="--prerelease" ;; esac
           python3 .github/notas_da_versao.py "${GITHUB_REF_NAME#v}" > notas.md

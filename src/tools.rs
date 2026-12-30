@@ -1,7 +1,7 @@
-//! Ferramentas externas (equivale a uma parte do tools.py).
+//! Ferramentas externas: o yt-dlp, o ffmpeg e o Deno.
 //!
-//! O protótipo só ENCONTRA o yt-dlp, o ffmpeg e o Deno que o app em Python já baixou.
-//! Baixar, extrair e atualizar ficou de fora.
+//! Por enquanto, só encontra o que a versão em Python já baixou. Baixar, extrair e atualizar
+//! entram na etapa 2 (docs/migracao-rust.md).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,7 +21,7 @@ pub fn home_dir() -> PathBuf {
     env::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// A mesma pasta do app em Python, para aproveitar as ferramentas e as configurações.
+/// A mesma pasta da versão em Python, para aproveitar as ferramentas e as configurações.
 pub fn app_data_dir() -> PathBuf {
     let base = if cfg!(windows) {
         env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| home_dir().join("AppData/Local"))

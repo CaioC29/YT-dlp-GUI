@@ -1,7 +1,7 @@
-//! PROTÓTIPO do YT-dlp GUI em Rust: liga a tela (ui/window.slint) ao yt-dlp (downloader.rs).
+//! YT-dlp GUI: liga a tela (ui/window.slint) ao yt-dlp (downloader.rs).
 //!
-//! Só LÊ as configurações do app em Python; nunca grava nelas.
-//! Para testes, aceita: prototipo-rust.exe [link] [pasta]
+//! Migração em andamento (docs/migracao-rust.md): por enquanto, só lê as configurações.
+//! Para testes, aceita: YT-dlp-GUI.exe [link] [pasta]
 
 // Sem a janela preta de console no .exe final
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -23,6 +23,8 @@ use slint::{Image, LogicalSize, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode}
 use downloader::{Canceller, Event, Outcome, Progress, Request, format_time, is_playlist_only, looks_like_url, shorten};
 use tools::{Tools, app_data_dir, find_tools, home_dir};
 
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION"); // a versão que está no Cargo.toml
+
 slint::include_modules!(); // traz a MainWindow, criada a partir do window.slint
 
 /// O que o app precisa lembrar e que não aparece na tela.
@@ -36,6 +38,7 @@ struct State {
 
 fn main() -> Result<(), slint::PlatformError> {
     let window = MainWindow::new()?;
+    window.set_version(APP_VERSION.into());
     let settings = load_settings();
     let mut args = std::env::args().skip(1);
     if let Some(url) = args.next() {
@@ -53,7 +56,7 @@ fn main() -> Result<(), slint::PlatformError> {
     apply_settings(&window, &settings);
     window.set_folder(short_path(&state.borrow().folder).into());
     if state.borrow().tools.is_none() {
-        show_status(&window, StatusKind::Error, "Faltam ferramentas", "Abra o app em Python uma vez: ele baixa o que o protótipo precisa.", 0.0);
+        show_status(&window, StatusKind::Error, "Faltam ferramentas", "Abra a versão 2.0.0 uma vez: ela baixa o que falta.", 0.0);
     }
 
     connect_preview(&window, &state);
@@ -189,7 +192,7 @@ fn connect_download(window: &MainWindow, state: &Rc<RefCell<State>>) {
         }
         state.result_url = url.clone();
         if is_playlist_only(&url) {
-            show_status(&window, StatusKind::Error, "Não foi possível baixar", "O protótipo não baixa playlists.", 0.0);
+            show_status(&window, StatusKind::Error, "Não foi possível baixar", "Esta versão ainda não baixa playlists.", 0.0);
             return;
         }
 

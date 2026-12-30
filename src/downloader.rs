@@ -1,6 +1,6 @@
-//! Conversa com o yt-dlp: prévia, comando, progresso e cancelamento (equivale ao downloader.py).
+//! Conversa com o yt-dlp: prévia, comando, progresso e cancelamento.
 //!
-//! Ficou de fora do protótipo: baixar playlists.
+//! Falta baixar playlists: entra na etapa 3 (docs/migracao-rust.md).
 
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
@@ -224,7 +224,7 @@ pub fn fetch_preview(tools: &Tools, url: &str) -> Result<Preview, String> {
     let channel = text("uploader").or_else(|| text("channel"));
     let duration = info["duration"].as_f64().map(format_time);
     let subtitle: Vec<String> = [channel, duration].into_iter().flatten().collect();
-    let tag = if info["_type"] == "playlist" { "Playlist (fora do protótipo)" } else { "Vídeo" };
+    let tag = if info["_type"] == "playlist" { "Playlist" } else { "Vídeo" };
     Ok(Preview {
         title: text("title").unwrap_or_else(|| "Sem título".into()),
         subtitle: subtitle.join("  ·  "),
@@ -408,7 +408,7 @@ fn run(tools: &Tools, r: &Request, canceller: &Canceller, on_event: &impl Fn(Eve
 mod tests {
     use super::*;
 
-    /// Imprime os comandos para comparar com os do downloader.py.
+    /// Imprime os comandos para o tests/comparar_com_python.py.
     #[test]
     fn print_commands() {
         let tools = Tools { ytdlp: "Y".into(), ffmpeg_dir: "F".into(), deno: "D".into() };

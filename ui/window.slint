@@ -1,4 +1,4 @@
-// A tela do protótipo (equivale às funções _build_* do app.py).
+// A tela do app.
 //
 // O Slint lê este arquivo na compilação. Aqui fica só a aparência; o que cada botão faz
 // está no src/main.rs, ligado pelos "callback" lá embaixo.
@@ -141,6 +141,7 @@ component Segment inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
+    in property <string> version;
     in-out property <string> url <=> input.text;
     in property <bool> url-invalid;
 
@@ -176,8 +177,8 @@ export component MainWindow inherits Window {
         : root.status-kind == StatusKind.error ? Theme.error
         : root.status-kind == StatusKind.cancelled ? Theme.muted : Theme.text;
 
-    title: "YT-dlp GUI (protótipo em Rust)";
-    icon: @image-url("../../assets/icon.png");
+    title: "YT-dlp GUI";
+    icon: @image-url("../assets/icon.png");
     background: Theme.bg;
     min-width: 600px;
     preferred-width: 600px;
@@ -210,7 +211,7 @@ export component MainWindow inherits Window {
                         padding: 6px;
                         padding-left: 10px;
                         padding-right: 10px;
-                        Hint { text: "protótipo"; wrap: no-wrap; }
+                        Hint { text: "v" + root.version; wrap: no-wrap; }
                     }
                 }
             }
