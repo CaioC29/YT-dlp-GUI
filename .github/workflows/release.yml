@@ -85,17 +85,34 @@ jobs:
               cp target/release/YT-dlp-GUI "saida/${{ matrix.arquivo }}" ;;
           esac
 
+      # TEMPORÁRIO: confirma por que o app não abria no Linux (sai no próximo commit)
+      - name: Diagnóstico (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          echo "::notice::Antes: $(ldconfig -p | grep -o 'libxkbcommon[^ ]*' | sort -u | tr '\n' ' ')"
+          timeout 10 xvfb-run -a target/release/YT-dlp-GUI > erro.txt 2>&1 || true
+          echo "::notice::Erro: $(tr '\n' ' ' < erro.txt | cut -c1-900)"
+
+      # O Linux do GitHub não tem interface gráfica. Num computador comum, esta biblioteca
+      # (teclado no X11) costuma já vir com o sistema
+      - name: Preparar a tela virtual (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y xvfb libxkbcommon-x11-0
+
       # Abre o app e confere se ele continua aberto depois de 10 segundos
       - name: Abrir o app
         run: |
           case "$RUNNER_OS" in
-            Windows) target/release/YT-dlp-GUI.exe & ;;
-            macOS)   target/YT-dlp-GUI.app/Contents/MacOS/YT-dlp-GUI & ;;
-            Linux)   xvfb-run -a target/release/YT-dlp-GUI & ;;
+            Windows) target/release/YT-dlp-GUI.exe > erro.txt 2>&1 & ;;
+            macOS)   target/YT-dlp-GUI.app/Contents/MacOS/YT-dlp-GUI > erro.txt 2>&1 & ;;
+            Linux)   xvfb-run -a target/release/YT-dlp-GUI > erro.txt 2>&1 & ;;
           esac
           app=$!
           sleep 10
-          kill -0 "$app" || { echo "::error::O app fechou sozinho ao abrir."; exit 1; }
+          if ! kill -0 "$app"; then
+            echo "::error::O app fechou sozinho ao abrir: $(tr '\n' ' ' < erro.txt | cut -c1-900)"
+            exit 1
+          fi
           kill "$app"
 
       - uses: actions/upload-artifact@v7
