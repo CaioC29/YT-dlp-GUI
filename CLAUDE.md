@@ -10,6 +10,17 @@ O usuário decidiu migrar o app para Rust com Slint, na branch `prototipo-rust`,
 3.0.0. O plano, os motivos e as etapas estão em `docs/migracao-rust.md`. O resto deste arquivo
 ainda descreve a versão em Python (2.0.0), que continua na raiz até a etapa 6.
 
+**Onde paramos (30/12/2026):** etapa 1 concluída. O app compila, passa nos testes e abre nos três
+sistemas pelo GitHub Actions, mas ninguém viu a tela nem baixou nada com ele no Mac e no Linux.
+A próxima é a etapa 2 (baixar e atualizar as ferramentas), ainda não começada. Falta perguntar ao
+usuário se pode começá-la com commits e envios para a branch.
+
+- Para testar pela janela no Windows, sem mexer no mouse: abra o app com `[link] [pasta]`, clique
+  pelo nome dos botões com UI Automation (PowerShell) e tire prints com `PrintWindow`. Os menus de
+  formato e qualidade não aceitam esse clique: use `PostMessage`.
+- O `gh` não está instalado. Sem login, a API do GitHub não mostra os logs do Actions, só os
+  avisos (`check-runs/<id>/annotations`). Por isso o `release.yml` manda os erros de abertura
+  para lá.
 - Rodar: `cargo run`. Testar: `cargo test`. Versão final: `cargo build --release` (~1 a 2 min).
   O `rust-toolchain.toml` já escolhe o compilador certo (MSVC no Windows).
 - `tests/comparar_com_python.py` confere se o Rust monta os mesmos comandos do yt-dlp.
