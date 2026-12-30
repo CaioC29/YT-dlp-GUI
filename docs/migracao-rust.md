@@ -69,6 +69,9 @@ src/updates.rs     aviso de versão nova
   lista de DLLs.
 - **macOS e Linux:** o protótipo só rodou no Windows. Por isso, compilar nos três sistemas vem
   logo no começo.
+- **Linux com X11:** sem a biblioteca `libxkbcommon-x11`, o app fecha sozinho ao abrir, sem
+  explicar. Confirmado no GitHub Actions, que não tem interface gráfica. Ela costuma vir com o
+  sistema, mas o app precisa avisar quando faltar (etapa 4), e o README deve citá-la.
 - **`.app` do Mac:** o PyInstaller montava sozinho. Agora um script pequeno faz isso, incluindo a
   assinatura local (`codesign -s -`), que não substitui a paga.
 - **Tudo o que o CLAUDE.md registra como aprendido** vale aqui: só IPv4, `-N 4`, pasta temporária
@@ -79,7 +82,7 @@ src/updates.rs     aviso de versão nova
 
 Cada etapa termina com o app compilando e os testes passando.
 
-1. **Base:** o protótipo vira o projeto na raiz, com o `crt-static` e o GitHub Actions
+1. **Base** (feita em 30/12/2026): o protótipo vira o projeto na raiz, com o `crt-static` e o GitHub Actions
    compilando e testando nos três sistemas.
 2. **Ferramentas:** baixar, extrair e atualizar o yt-dlp, o ffmpeg e o Deno.
 3. **Download completo:** playlists, com os avisos de vídeos indisponíveis.
