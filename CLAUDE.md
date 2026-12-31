@@ -13,8 +13,8 @@ A migração para Rust está na branch `prototipo-rust` e vai sair como **3.0.0*
 motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
 
 1. ~~Lançar a `v3.0.0-beta.1`~~ (publicada em 30/12/2026, como pre-release).
-2. **Esperando:** o usuário testa no Windows e no Mac, e amigos dele no Linux. Se algo falhar,
-   corrigir e lançar uma `beta.2`. Ninguém ainda viu a tela nem
+2. **Esperando:** o usuário testa no Windows e no Mac, e amigos dele no Linux. Na beta.1, ele achou
+   problemas no tamanho da janela, corrigidos para a `beta.2`. Ninguém ainda viu a tela nem
    baixou vídeos com a versão em Rust no Mac e no Linux.
 3. Com os testes aprovados e o ok do usuário, juntar na `main` e lançar a `3.0.0`. O README da `main` continua o da 2.0.0 até lá.
 
@@ -48,6 +48,9 @@ motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
 
 ## Decisões tomadas (e por quê)
 
+- **Código enxuto e próprio do Rust** (pedido do usuário em 30/12/2026): não precisa parecer com a versão
+  em Python. Antes de enviar, rode `cargo fmt` e `cargo clippy --all-targets`: o GitHub Actions recusa
+  código fora do formato ou com avisos.
 - **Rust + Slint** (29/12/2026), no lugar do Python: abre quase na hora, usa menos memória e não se
   descompacta a cada abertura. egui e Tauri foram descartados (`docs/migracao-rust.md`). Antes, C#/WPF
   foi descartado por só rodar no Windows, e o Electron, por ser pesado.
@@ -72,27 +75,52 @@ motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
     cache, contra ~0,7 s do Deno. O usuário decidiu trocar em 14/12/2026.
 - **Windows:** `.cargo/config.toml` embute o Visual C++ no `.exe` (sem isso, ele pediria o
   `VCRUNTIME140.dll`); `.github/conferir_dlls.ps1` confere. A janela usa o ícone de dentro do `.exe`
-  (`use_exe_icon`, no `main.rs`), porque o do Slint ficava serrilhado na barra de título.
+  (`use_exe_icon`, no `window.rs`), porque o do Slint ficava serrilhado na barra de título.
 - **Linux:** em sessões X11, o Slint precisa da `libxkbcommon-x11`; sem ela, o app avisa e fecha
   (`check_keyboard_library`). O `rfd` fica sem as opções padrão, que exigiriam a biblioteca do Wayland.
+- **Conferência dos downloads:** cada ferramenta é comparada com o código SHA-256 que o site publica
+  (`tools::published_sha256`). Se o código vier diferente, a instalação para. Se o site não o publicar
+  mais, o app segue sem conferir, para não parar de funcionar, e o teste `sites_publish_the_codes` avisa
+  no GitHub.
 - **IPv4 primeiro** também nos downloads das ferramentas (`tools::http_get`): na conexão do usuário,
   o site do ffmpeg levou 9 minutos pelo IPv6 e segundos pelo IPv4.
 
 ## Estrutura
 
-- `ui/window.slint`: a tela, com as cores no topo.
-- `src/main.rs`: liga a tela ao resto. O trabalho demorado roda em threads, que pedem para a tela
-  rodar um trecho de código (`upgrade_in_event_loop`). O estado fica no `STATE`, que só existe na
-  thread da tela.
-- `src/downloader.rs`: prévia (`yt-dlp -J --flat-playlist --no-playlist`), montagem do comando
-  (`build_args`), leitura do progresso e tradução dos erros (`friendly_error`). O yt-dlp imprime
-  linhas que o app lê: `@@P` para progresso, `@@S` para etapas de pós-processamento e `@@F` para o
-  arquivo final. Os campos vêm em JSON (conversão `j` do modelo de saída), só com ASCII, porque o
-  `yt-dlp.exe` escreve em cp1252 no Windows. O `--encoding utf-8` corrige as mensagens e o
-  `--print`, mas não o `--progress-template`. Se o arquivo já existe, baixa de novo e substitui.
-- `src/tools.rs`: pastas, downloads, extração e processos (sem janela de console no Windows; grupo
+- `ui/window.slint`: a tela, com as cores no topo. Sem logo nem nome do app dentro dela (pedido do usuário
+  em 30/12/2026): a barra de título já mostra os dois, e a versão. O azul cheio (`accent`) é só do botão principal de cada
+  momento. Os ícones são desenhos (`Icon`), e não letras como "▼", que mudam conforme a fonte do sistema.
+  Contraste mínimo: 4,5 para textos e 3 para o contorno do que dá para editar.
+- `src/main.rs`: liga a tela ao resto (`connect`). O trabalho demorado roda em outra thread
+  (`in_background`), que entrega o resultado já na thread da tela. O estado fica no `STATE`, que só
+  existe nessa thread.
+- `src/window.rs`: o tamanho da janela. Ela acompanha a altura do conteúdo (`fit`) até a pessoa escolher
+  outra altura ou maximizar. O mínimo é 600x420; se o conteúdo não couber, ele rola. Se sobrar espaço,
+  tudo aumenta por igual, até 2,5x (`update_zoom`): por isso as medidas da tela são em `rem`, e não em
+  `px` (pedidos do usuário em 30/12/2026, depois da beta.1). O zoom é calculado aqui, e não no Slint,
+  porque lá dava um "binding loop", e dentro do próprio aviso `Resized`: enquanto a pessoa segura a borda,
+  os temporizadores e animações do Slint ficam parados. O conteúdo fica sempre no centro, também na
+  altura (pedido do usuário), e desliza quando a prévia ou o painel do download aparecem (`slides`). Ao mudar a tela, teste também a janela mínima e a tela cheia. No UI
+  Automation, o que está fora da vista não aparece.
+  O tamanho escolhido é guardado no `settings.json` (`remember` e `restore`), mas só uma altura em que
+  cabe tudo (`FULL_HEIGHT`): com uma menor, o app abriria sempre com barra de rolagem. O `call_attention` avisa que o
+  download terminou.
+- `src/taskbar.rs`: a barrinha de andamento no ícone da barra de tarefas, só no Windows (pedido do usuário em
+  30/12/2026). Nos três sistemas, a porcentagem também vai no título da janela. No Windows 11, o aviso de
+  "terminou" é uma faixa mais larga que a barra de erro, com cor parecida: não confunda nos testes.
+- `src/preview.rs`: prévia do link (`yt-dlp -J --flat-playlist --no-playlist`) e miniatura. Trocar de link
+  encerra a prévia anterior.
+- `src/downloader.rs`: as opções dos menus (`Mode`), montagem do comando (`add_args`) e
+  progresso. O yt-dlp imprime linhas que o app lê: `@@P` para progresso, `@@S` para etapas de
+  pós-processamento e `@@F` para o arquivo final. Os campos vêm em JSON (conversão `j` do modelo de
+  saída), só com ASCII, porque o `yt-dlp.exe` escreve em cp1252 no Windows. O `--encoding utf-8`
+  corrige as mensagens e o `--print`, mas não o `--progress-template`. Se o arquivo já existe, baixa de
+  novo e substitui.
+- `src/text.rs`: textos da tela (tempo, velocidade, pastas) e tradução dos erros (`friendly_error`).
+- `src/link.rs`: perguntas sobre o link colado (parece válido? é do YouTube? tem playlist?).
+- `src/tools.rs`: pastas, downloads, extração, cancelamento (`Canceller`) e processos (sem janela de console no Windows; grupo
   de processos no Mac e no Linux, para o cancelamento encerrar tudo).
-- `src/settings.rs`: `settings.json`, com os mesmos campos da 2.0.0.
+- `src/settings.rs`: `settings.json`, com os mesmos campos da 2.0.0 e o tamanho da janela (`window`).
 - `src/updates.rs`: aviso de versão nova. A cada abertura, consulta as Releases pela API do GitHub
   e, se houver uma mais nova, mostra uma faixa com um botão que abre a página da Release (não se
   atualiza sozinho). Só quem usa beta é avisado de betas. Sem internet, não mostra nada.
@@ -123,7 +151,7 @@ comandos das duas versões foram comparados e saíram iguais).
   itens: baixou os 9 disponíveis, na subpasta com o nome da playlist. Os outros 49 estão
   indisponíveis no YouTube para qualquer cliente (o próprio YouTube avisa "49 unavailable
   videos are hidden"). Por isso o app agora explica essas falhas como "indisponíveis no
-  YouTube" (`downloader::is_unavailable`), e "Abrir pasta" abre a subpasta da playlist.
+  YouTube" (`text::failures`), e "Abrir pasta" abre a subpasta da playlist.
 - Título com acento testado pelo usuário: o arquivo saiu certo, mas o nome na tela
   vinha quebrado ("V��deo"). Corrigido com os `@@` em JSON e testado sem interface com
   acento, emoji e japonês.
@@ -147,7 +175,7 @@ comandos das duas versões foram comparados e saíram iguais).
   seguinte.
 - **Sobras do yt-dlp** (15/12/2026): o `yt-dlp.exe` se descompacta (~30 MB, `_MEIxxxx`) na
   pasta temporária e, ao ser encerrado à força no cancelamento, não apagava. Agora
-  `tools::private_temp()` dá a cada execução uma pasta em `app_data_dir()/temp`, apagada no
+  `tools::ytdlp_command()` dá a cada execução uma pasta em `app_data_dir()/temp`, apagada no
   fim (inclui o cache do Deno, `DENO_DIR`). Toda execução nova do yt-dlp deve usá-la.
 - **Gravação em disco** (medida em 15/12/2026): ~6x o tamanho do vídeo em MP4 (5,4 GB para
   900 MB), igual na beta.2. São 2x para baixar (pedaços + arquivo montado), 2x para juntar
@@ -156,7 +184,7 @@ comandos das duas versões foram comparados e saíram iguais).
 - **Só IPv4** (19/12/2026): o YouTube passou a recusar todo vídeo com "Sign in to confirm
   you're not a bot" na conexão do usuário. Todos os clientes do yt-dlp falhavam e
   reiniciar o roteador não resolveu. O bloqueio era só no IPv6; pelo IPv4 funcionava.
-  Por isso `base_args` passa `-4`. Os cookies do navegador (`--cookies-from-browser`,
+  Por isso `add_common_args` passa `-4`. Os cookies do navegador (`--cookies-from-browser`,
   a saída oficial do yt-dlp) foram descartados: arriscam bloquear a conta e, no Windows,
   só funcionam com o Firefox.
 - A velocidade sem `-N 4` varia muito (1440p de 24 a 68 s); com ele, fica estável.

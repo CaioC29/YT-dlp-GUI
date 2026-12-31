@@ -1,6 +1,6 @@
 [package]
 name = "yt-dlp-gui"
-version = "3.0.0-beta.1" # precisa bater com a tag da Release e com o CHANGELOG.md
+version = "3.0.0-beta.2" # precisa bater com a tag da Release e com o CHANGELOG.md
 edition = "2024"
 publish = false
 
@@ -17,9 +17,13 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 # Janelas do sistema: escolher a pasta e perguntar antes de sair. Sem as opções padrão, porque
 # elas exigem a biblioteca do Wayland instalada no Linux
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+# Compara versões, para avisar quando sai uma nova
+semver = "1.0.28"
 # Lê o JSON do yt-dlp e das configurações
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+# Confere se os downloads chegaram inteiros (SHA-256)
+sha2 = "0.11.3"
 # A tela. O renderer-software desenha sem placa de vídeo: abre mais rápido e em qualquer PC
 # O unstable-winit-030 avisa quando a janela ganha foco, para colar o link sozinho
 slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
@@ -39,7 +43,8 @@ tar = "0.4.47"
 lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz", "encoder"] }
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem"] }
+# Pasta oculta e andamento na barra de tarefas. É a mesma versão que o Slint já usa
+windows = { version = "0.62.2", features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [build-dependencies]
 slint-build = "1.19.1"

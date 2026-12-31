@@ -50,14 +50,19 @@ Cargo.toml         nome, versão e bibliotecas (no lugar do requirements.txt)
 build.rs           compila a tela e põe o ícone no .exe
 ui/window.slint    a tela, com as cores no topo
 src/main.rs        liga a tela ao resto
-src/downloader.rs  prévia, comando do yt-dlp, progresso e cancelamento
+src/window.rs      tamanho da janela
+src/preview.rs     prévia do link e miniatura
+src/downloader.rs  comando do yt-dlp e progresso
+src/text.rs        textos da tela e tradução dos erros
+src/link.rs        perguntas sobre o link colado
 src/tools.rs       baixa e atualiza o yt-dlp, o ffmpeg e o Deno
 src/settings.rs    lê e salva as configurações
 src/updates.rs     aviso de versão nova
 ```
 
-- Os arquivos têm os mesmos nomes e papéis dos de hoje, com comentários em português. O que for
-  próprio do Rust é explicado onde aparece.
+- Durante a migração, os arquivos tinham os mesmos nomes e papéis dos em Python, para comparar. Na
+  beta.2, o código foi reorganizado. Os comentários são em português, e o que for próprio do Rust é
+  explicado onde aparece.
 - A versão passa a ficar só no `Cargo.toml`.
 - O `assets/gerar_icones.py` continua em Python: só roda quando o desenho muda.
 - O código em Python sai no fim. Ele continua guardado na tag `v2.0.0`.

@@ -3,6 +3,9 @@
 // O Slint lê este arquivo na compilação. Aqui fica só a aparência; o que cada botão faz
 // está no src/main.rs, ligado pelos "callback" lá embaixo.
 
+// Medidas: quase tudo aqui usa "rem". 1rem vale 10px no tamanho normal e cresce junto com a janela
+// (veja o "zoom", no MainWindow). Assim, em tela cheia, letras e botões aumentam por igual.
+
 // Cores
 global Theme {
     out property <color> bg: #0e0f14;
@@ -10,48 +13,108 @@ global Theme {
     out property <color> field: #21242f;
     out property <color> field-hover: #2b2f3c;
     out property <color> border: #2f3342;
+    out property <color> outline: #646b84; // contorno do que dá para editar: precisa aparecer bem
+    out property <color> selected: #3a4054; // o azul cheio fica só para o botão principal
     out property <color> text: #f2f3f8;
     out property <color> muted: #8b90a6;
     out property <color> accent: #5865f2;
     out property <color> accent-hover: #4752c4;
+    out property <color> accent-pressed: #3c46a8;
+    out property <color> on-accent: #ffffff; // texto sobre o azul
+    out property <color> switch-off: #6f7489;
     out property <color> accent-text: #a3aaff;
     out property <color> success: #3ddc97;
     out property <color> error: #ff8a8a;
+}
+
+// Onde está o botão ou menu que o teclado acabou de escolher, para a tela rolar até ele
+global Focus {
+    out property <length> y;
+    out property <length> height;
+    out property <int> changes; // avisa a tela mesmo se o novo botão estiver na mesma altura
+
+    public function moved-to(y: length, height: length) {
+        self.y = y;
+        self.height = height;
+        self.changes += 1;
+    }
 }
 
 export enum StatusKind { working, success, error, cancelled }
 
 component Label inherits Text {
     color: Theme.text;
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 1.3rem;
+    font-weight: 600;
     vertical-alignment: center;
+}
+
+// Título de um cartão
+component Heading inherits Label {
+    font-size: 1.5rem;
 }
 
 component Hint inherits Text {
     color: Theme.muted;
-    font-size: 12px;
+    font-size: 1.2rem;
     wrap: word-wrap;
+}
+
+// Desenho de um traço só, que acompanha o zoom
+component Icon inherits Path {
+    stroke: Theme.muted;
+    stroke-width: 0.16rem;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+component CheckMark inherits Icon {
+    width: 1.1rem;
+    height: 0.8rem;
+    commands: "M 0 4 L 4 8 L 11 0";
 }
 
 component Card inherits Rectangle {
     background: Theme.card;
-    border-radius: 16px;
+    border-radius: 1.6rem;
     border-width: 1px;
     border-color: Theme.border;
 }
 
+// O fundo dos campos e menus
+component Field inherits Rectangle {
+    height: 4rem;
+    horizontal-stretch: 1;
+    border-radius: 1rem;
+    background: Theme.field;
+}
+
+// Algo que o teclado (Tab) alcança. O contorno de foco é só para quem usa o teclado
+component Focusable inherits FocusScope {
+    focus-on-click: false;
+    changed has-focus => {
+        if (self.has-focus) {
+            Focus.moved-to(self.absolute-position.y, self.height);
+        }
+    }
+}
+
 // A parte que clica de todos os botões: mouse, teclado (Tab, Enter e Espaço) e leitor de tela
-component Clickable inherits FocusScope {
+component Clickable inherits Focusable {
     in property <string> label;
     out property <bool> hover: touch.has-hover;
+    out property <bool> pressed: touch.pressed;
     callback clicked;
 
     accessible-role: button;
     accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
 
-    focus-on-click: false; // o contorno de foco é só para quem usa o teclado
     key-pressed(event) => {
         if (event.text == Key.Return || event.text == Key.Space) {
             root.clicked();
@@ -60,6 +123,7 @@ component Clickable inherits FocusScope {
         return reject;
     }
     touch := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -68,34 +132,39 @@ component Clickable inherits FocusScope {
 component Button inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
-    in property <length> font-size: 13px;
+    in property <bool> enabled <=> click.enabled;
+    in property <length> font-size: 1.3rem;
     callback clicked;
 
-    height: 40px;
-    border-radius: 10px;
+    height: 4rem;
+    opacity: root.enabled ? 1 : 0.5;
+    border-radius: 1rem;
     border-width: click.has-focus ? 2px : root.primary ? 0px : 1px;
     border-color: click.has-focus ? Theme.accent-text : Theme.border;
     background: root.primary
-        ? (click.hover ? Theme.accent-hover : Theme.accent)
-        : (click.hover ? Theme.field-hover : Theme.field);
+        ? (click.pressed ? Theme.accent-pressed : click.hover ? Theme.accent-hover : Theme.accent)
+        : (click.pressed ? Theme.border : click.hover ? Theme.field-hover : Theme.field);
+    animate background { duration: 100ms; }
 
     click := Clickable {
         label: root.text;
         clicked => { root.clicked(); }
     }
     HorizontalLayout {
-        padding-left: 18px;
-        padding-right: 18px;
+        padding-left: 1.8rem;
+        padding-right: 1.8rem;
         Label {
             text: root.text;
+            color: root.primary ? Theme.on-accent : Theme.text;
             font-size: root.font-size;
-            font-weight: root.primary ? 700 : 400;
+            font-weight: root.primary ? 600 : 400;
             horizontal-alignment: center;
         }
     }
 }
 
-component Dropdown inherits Rectangle {
+component Dropdown inherits Field {
+    in property <string> label; // para o leitor de tela
     in property <[string]> options;
     in-out property <int> index;
     callback chosen;
@@ -106,34 +175,34 @@ component Dropdown inherits Rectangle {
             root.chosen();
         }
     }
+    // As setas trocam a opção, com o menu aberto ou fechado
+    function arrow-pressed(key: string) -> bool {
+        if (key == Key.DownArrow) {
+            root.choose(root.index + 1);
+            return true;
+        }
+        if (key == Key.UpArrow) {
+            root.choose(root.index - 1);
+            return true;
+        }
+        return false;
+    }
 
-    height: 40px;
-    horizontal-stretch: 1;
-    border-radius: 10px;
-    border-width: focus.has-focus ? 2px : 0px;
-    border-color: Theme.accent-text;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.accent-text : Theme.outline;
     background: touch.has-hover ? Theme.field-hover : Theme.field;
 
-    focus := FocusScope {
+    focus := Focusable {
         accessible-role: combobox;
-        accessible-label: root.options[root.index];
+        accessible-label: root.label;
+        accessible-value: root.options[root.index];
         accessible-action-default => { popup.show(); }
-        focus-on-click: false;
-        // As setas trocam a opção sem abrir o menu
         key-pressed(event) => {
-            if (event.text == Key.DownArrow) {
-                root.choose(root.index + 1);
-                return accept;
-            }
-            if (event.text == Key.UpArrow) {
-                root.choose(root.index - 1);
-                return accept;
-            }
             if (event.text == Key.Return || event.text == Key.Space) {
                 popup.show();
                 return accept;
             }
-            return reject;
+            return root.arrow-pressed(event.text) ? accept : reject;
         }
         touch := TouchArea {
             mouse-cursor: pointer;
@@ -141,45 +210,53 @@ component Dropdown inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 1.2rem;
+        padding-right: 1.2rem;
         Label { text: root.options[root.index]; font-weight: 400; horizontal-stretch: 1; }
-        Label { text: "▼"; color: Theme.muted; font-size: 9px; }
+        VerticalLayout {
+            alignment: center;
+            Icon { width: 1rem; height: 0.5rem; commands: "M 0 0 L 5 5 L 10 0"; }
+        }
     }
     popup := PopupWindow {
-        y: root.height + 4px;
+        y: root.height + 0.4rem;
         width: root.width;
         forward-focus: keys;
         Card {
-            border-radius: 10px;
+            border-radius: 1rem;
             keys := FocusScope {
                 key-pressed(event) => {
-                    if (event.text == Key.DownArrow) {
-                        root.choose(root.index + 1);
-                        return accept;
-                    }
-                    if (event.text == Key.UpArrow) {
-                        root.choose(root.index - 1);
-                        return accept;
-                    }
                     if (event.text == Key.Return || event.text == Key.Space || event.text == Key.Escape) {
                         popup.close();
                         return accept;
                     }
-                    return reject;
+                    return root.arrow-pressed(event.text) ? accept : reject;
                 }
             }
             VerticalLayout {
-                padding: 4px;
+                padding: 0.4rem;
                 for option[i] in root.options: Rectangle {
-                    height: 32px;
-                    border-radius: 6px;
-                    background: item.has-hover || i == root.index ? Theme.field-hover : transparent;
+                    height: 3.2rem;
+                    border-radius: 0.6rem;
+                    background: item.has-hover ? Theme.field-hover : transparent;
                     item := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.choose(i); }
                     }
-                    Label { x: 10px; text: option; font-weight: 400; }
+                    HorizontalLayout {
+                        padding-left: 1rem;
+                        padding-right: 1rem;
+                        Label {
+                            text: option;
+                            color: i == root.index ? Theme.accent-text : Theme.text;
+                            font-weight: i == root.index ? 600 : 400;
+                            horizontal-stretch: 1;
+                        }
+                        if i == root.index: VerticalLayout {
+                            alignment: center;
+                            CheckMark { stroke: Theme.accent-text; }
+                        }
+                    }
                 }
             }
         }
@@ -193,15 +270,50 @@ component Segment inherits Rectangle {
     callback clicked;
 
     horizontal-stretch: 1;
-    border-radius: 8px;
+    border-radius: 0.8rem;
     border-width: click.has-focus ? 2px : 0px;
     border-color: Theme.accent-text;
-    background: root.selected ? Theme.accent : click.hover ? Theme.field-hover : transparent;
     click := Clickable {
         label: root.text;
+        accessible-role: radio-button; // o leitor de tela diz qual está escolhido
+        accessible-checkable: true;
+        accessible-checked: root.selected;
         clicked => { root.clicked(); }
     }
-    Label { text: root.text; }
+    Label {
+        text: root.text;
+        color: root.selected || click.hover ? Theme.text : Theme.muted;
+        font-weight: root.selected ? 600 : 400;
+    }
+}
+
+component ModeSelector inherits Field {
+    in-out property <bool> audio;
+    callback chosen;
+
+    function choose(audio: bool) {
+        if (audio != root.audio) {
+            root.audio = audio;
+            root.chosen();
+        }
+    }
+
+    Rectangle { // o fundo da metade escolhida, que desliza de um lado para o outro
+        property <float> position: root.audio ? 1 : 0;
+        animate position { duration: 160ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+        x: 0.3rem + self.position * self.width;
+        width: (root.width - 0.6rem) / 2;
+        height: root.height - 0.6rem;
+        border-radius: 0.8rem;
+        border-width: 1px;
+        border-color: Theme.outline;
+        background: Theme.selected;
+    }
+    HorizontalLayout {
+        padding: 0.3rem;
+        Segment { text: "Vídeo"; selected: !root.audio; clicked => { root.choose(false); } }
+        Segment { text: "Áudio"; selected: root.audio; clicked => { root.choose(true); } }
+    }
 }
 
 // Chave liga/desliga com um texto ao lado
@@ -209,7 +321,7 @@ component Switch inherits Rectangle {
     in property <string> text;
     in-out property <bool> checked;
 
-    height: 26px;
+    height: 2.6rem;
     click := Clickable {
         label: root.text;
         accessible-role: switch;
@@ -219,21 +331,21 @@ component Switch inherits Rectangle {
     }
     HorizontalLayout {
         alignment: start;
-        spacing: 10px;
+        spacing: 1rem;
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 38px;
-                height: 20px;
-                border-radius: 10px;
+                width: 3.8rem;
+                height: 2rem;
+                border-radius: 1rem;
                 border-width: click.has-focus ? 2px : 0px;
                 border-color: Theme.accent-text;
-                background: root.checked ? Theme.accent : Theme.border;
+                background: root.checked ? Theme.accent : Theme.switch-off;
                 Rectangle {
-                    x: root.checked ? 20px : 2px;
-                    width: 16px;
-                    height: 16px;
-                    border-radius: 8px;
+                    x: root.checked ? 2rem : 0.2rem;
+                    width: 1.6rem;
+                    height: 1.6rem;
+                    border-radius: 0.8rem;
                     background: Theme.text;
                     animate x { duration: 120ms; easing: ease-out; }
                 }
@@ -246,9 +358,10 @@ component Switch inherits Rectangle {
 export component MainWindow inherits Window {
     in property <string> version;
     in-out property <string> url <=> input.text;
-    in property <bool> url-invalid;
+    in property <string> url-error; // vazio = nada de errado com o link
 
     in property <bool> preview-visible;
+    in property <bool> preview-failed; // não deu para ler o link
     in property <image> preview-image;
     in property <string> preview-title;
     in property <string> preview-subtitle;
@@ -256,15 +369,12 @@ export component MainWindow inherits Window {
     in property <bool> offers-playlist; // o vídeo do link faz parte de uma playlist
     in-out property <bool> whole-playlist;
 
-    in property <[string]> video-formats;
-    in property <[string]> video-qualities;
-    in property <[string]> audio-formats;
-    in property <[string]> audio-qualities;
     in-out property <bool> audio;
-    in-out property <int> video-format; // a posição da opção escolhida em cada menu
-    in-out property <int> video-quality;
-    in-out property <int> audio-format;
-    in-out property <int> audio-quality;
+    in property <[string]> formats; // as opções dos menus: mudam entre vídeo e áudio
+    in property <[string]> qualities;
+    in-out property <int> format; // a posição da opção escolhida em cada menu
+    in-out property <int> quality;
+    in property <bool> quicktime-warning;
     in property <string> folder;
 
     in property <string> new-version; // vazio = o app está atualizado
@@ -279,15 +389,16 @@ export component MainWindow inherits Window {
 
     callback url-edited(typing: bool); // digitando, espera a pessoa parar antes de buscar a prévia
     callback paste;
-    callback choices-changed;
-    pure callback may-exceed-1080p(format: int, quality: int) -> bool;
+    callback mode-changed; // vídeo ou áudio
+    callback option-changed; // formato ou qualidade
     callback choose-folder;
     callback download;
     callback cancel;
     callback back;
     callback open-result;
     callback download-another;
-    callback content-height-changed(length);
+    callback content-height-changed;
+    callback progress-changed; // para a barra de tarefas do Windows (taskbar.rs)
 
     // O que está na área de transferência. O Slint só cola em campos de texto, então cola num
     // campo escondido e lê o que apareceu nele
@@ -305,125 +416,185 @@ export component MainWindow inherits Window {
         height: 0px;
     }
 
+    property <bool> working: root.status-kind == StatusKind.working;
+    property <bool> cancelling; // clicou em "Cancelar" e o download ainda está parando
+    changed status-kind => {
+        root.cancelling = false;
+        root.progress-changed();
+    }
+    changed fraction => { root.progress-changed(); }
+    out property <float> fraction: root.cancelling ? -1 : root.status-fraction;
     property <color> status-color: root.status-kind == StatusKind.success ? Theme.success
         : root.status-kind == StatusKind.error ? Theme.error
         : root.status-kind == StatusKind.cancelled ? Theme.muted : Theme.text;
 
-    title: "YT-dlp GUI";
-    // No Windows, o ícone vem do .exe (use_exe_icon, no main.rs)
+    // Com a janela minimizada, o título mostra o andamento
+    title: (root.status-visible && root.working && root.fraction >= 0 ? round(root.fraction * 100) + "% - " : "") + "YT-dlp GUI " + root.version;
+    // No Windows, o ícone vem do .exe (use_exe_icon, no window.rs)
     icon: Platform.os == OperatingSystemType.windows ? @image-url("") : @image-url("../assets/icon.png");
     background: Theme.bg;
     min-width: 600px;
+    min-height: 420px;
     preferred-width: 600px;
+    preferred-height: root.content-height;
 
-    // A janela acompanha a altura do conteúdo (o main.rs muda o tamanho)
-    property <length> content-height: content.preferred-height;
-    changed content-height => { root.content-height-changed(root.content-height); }
+    in property <float> zoom: 1; // quanto a tela aumenta numa janela grande (update_zoom, no window.rs)
+    in property <bool> slides; // o conteúdo desliza ao mudar de altura (não durante o ajuste da janela)
+    default-font-size: 10px * root.zoom; // é isto que define o tamanho do rem
 
-    content := VerticalLayout {
-        y: 0;
-        height: self.preferred-height;
-        padding-left: 24px;
-        padding-right: 24px;
-        padding-top: 20px;
-        padding-bottom: 20px;
-        spacing: 14px;
-
-        HorizontalLayout {
-            VerticalLayout {
-                horizontal-stretch: 1;
-                Label { text: "YT-dlp GUI"; font-size: 24px; }
-                Hint { text: "Baixe vídeos e músicas em poucos cliques"; }
-            }
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    background: Theme.field;
-                    border-radius: 8px;
-                    HorizontalLayout {
-                        padding: 6px;
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        Hint { text: "v" + root.version; wrap: no-wrap; }
-                    }
-                }
-            }
+    // A janela acompanha a altura do conteúdo (fit, no window.rs). Se a pessoa escolher outro
+    // tamanho, o conteúdo rola quando não cabe e fica centralizado quando sobra espaço
+    out property <length> content-height: content.preferred-height;
+    changed content-height => {
+        root.content-height-changed();
+        root.show-status();
+    }
+    changed height => { root.keep-in-bounds(); }
+    changed status-visible => {
+        root.show-status();
+        root.progress-changed();
+    }
+    changed url-error => {
+        if (root.url-error != "") {
+            page.content-y = 0px; // o aviso fica no topo
         }
+    }
 
-        if root.new-version != "": Card {
-            border-radius: 12px;
-            border-color: Theme.accent;
-            HorizontalLayout {
-                padding: 10px;
-                padding-left: 18px;
-                Label { text: "Saiu a versão " + root.new-version; horizontal-stretch: 1; }
-                Button {
-                    text: "Baixar nova versão";
-                    primary: true;
-                    clicked => { Platform.open-url(root.new-version-page); }
-                }
-            }
+    // O painel do download fica no fim da tela: numa janela baixa, rola até ele
+    function show-status() {
+        if (root.status-visible) {
+            page.content-y = -page.hidden-height;
         }
+        root.keep-in-bounds();
+    }
+    function keep-in-bounds() {
+        page.content-y = clamp(page.content-y, -page.hidden-height, 0px);
+    }
 
-        Card {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 8px;
-                Label { text: "Link do vídeo ou playlist"; }
+    // Quem usa o teclado (Tab) pode chegar a um botão que está fora da vista: rola até ele
+    property <int> focus-changes: Focus.changes;
+    changed focus-changes => {
+        if (Focus.y < 0px) {
+            page.content-y += 20px - Focus.y;
+        } else if (Focus.y + Focus.height > root.height) {
+            page.content-y -= Focus.y + Focus.height + 20px - root.height;
+        }
+        root.keep-in-bounds();
+    }
+
+    page := Flickable {
+        property <length> hidden-height: max(0px, self.content-height - self.height);
+        width: root.width;
+        height: root.height;
+        content-width: self.width;
+        content-height: max(self.height, root.content-height);
+        mouse-drag-pan-enabled: false; // rola com a roda do mouse ou o toque, não arrastando com o mouse
+
+        content := VerticalLayout {
+            width: min(root.width, 76rem); // em janelas largas, não estica
+            x: (root.width - self.width) / 2;
+            // No centro da janela. Quando a prévia ou o painel do download aparecem, desliza para o
+            // novo lugar em vez de pular
+            property <float> shown-height: self.preferred-height / (10px * root.zoom);
+            animate shown-height { duration: root.slides ? 220ms : 0ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+            // (a segunda parte segura o conteúdo no fim da rolagem enquanto a janela aumenta)
+            y: max(0px, (root.height - self.shown-height * 10px * root.zoom) / 2)
+                + max(0px, -page.content-y - page.hidden-height);
+            height: self.preferred-height;
+            padding-left: 2.4rem;
+            padding-right: 2.4rem;
+            padding-top: 2rem;
+            padding-bottom: 2rem;
+            spacing: 1.4rem;
+
+            if root.new-version != "": Card {
+                border-radius: 1.2rem;
+                border-color: Theme.accent;
                 HorizontalLayout {
-                    spacing: 8px;
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 40px;
-                        border-radius: 10px;
-                        border-width: 1px;
-                        border-color: root.url-invalid ? Theme.error : input.has-focus ? Theme.accent : Theme.border;
-                        background: Theme.field;
-                        clip: true;
-                        if input.text == "": Label {
-                            x: 12px;
-                            text: "https://www.youtube.com/watch?v=...";
-                            color: Theme.muted;
-                            font-weight: 400;
-                        }
-                        input := TextInput {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            height: parent.height;
-                            vertical-alignment: center;
-                            single-line: true;
-                            color: Theme.text;
-                            font-size: 13px;
-                            selection-background-color: Theme.accent;
-                            accessible-role: text-input;
-                            accessible-label: "Link do vídeo ou playlist";
-                            edited => { root.url-edited(true); }
-                            accepted => { root.download(); }
-                        }
-                    }
+                    padding: 1rem;
+                    padding-left: 1.8rem;
+                    Label { text: "Saiu a versão " + root.new-version; horizontal-stretch: 1; }
                     Button {
-                        text: "Colar";
-                        clicked => { root.paste(); }
+                        text: "Baixar nova versão";
+                        primary: true;
+                        clicked => { Platform.open-url(root.new-version-page); }
                     }
                 }
-                if root.preview-visible: Rectangle {
-                    background: Theme.field;
-                    border-radius: 12px;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 10px;
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 1.6rem;
+                    spacing: 0.8rem;
+                    Heading { text: "Link do vídeo ou playlist"; }
+                    HorizontalLayout {
+                        spacing: 0.8rem;
+                        Field {
+                            border-width: 1px;
+                            border-color: root.url-error != "" ? Theme.error : input.has-focus ? Theme.accent-text : Theme.outline;
+                            clip: true;
+                            TouchArea { // clicar na beirada do campo também serve
+                                mouse-cursor: text;
+                                clicked => { input.focus(); }
+                            }
+                            if input.text == "": Label {
+                                x: 1.2rem;
+                                text: "https://www.youtube.com/watch?v=...";
+                                color: Theme.muted;
+                                font-weight: 400;
+                            }
+                            input := TextInput {
+                                x: 1.2rem;
+                                width: parent.width - 2.4rem;
+                                height: parent.height;
+                                vertical-alignment: center;
+                                single-line: true;
+                                color: Theme.text;
+                                font-size: 1.3rem;
+                                selection-background-color: Theme.accent;
+                                selection-foreground-color: Theme.on-accent;
+                                accessible-role: text-input;
+                                accessible-label: "Link do vídeo ou playlist";
+                                changed has-focus => {
+                                    if (self.has-focus) {
+                                        Focus.moved-to(self.absolute-position.y, self.height);
+                                    }
+                                }
+                                edited => { root.url-edited(true); }
+                                accepted => { root.download(); }
+                            }
+                        }
+                        Button {
+                            text: "Colar";
+                            clicked => { root.paste(); }
+                        }
+                    }
+                    if root.url-error != "": Hint {
+                        text: root.url-error;
+                        color: Theme.error;
+                        accessible-live-region: assertive; // o leitor de tela avisa na hora
+                    }
+                    if root.preview-visible: VerticalLayout {
+                        padding-top: 0.6rem;
+                        spacing: 1.2rem;
                         HorizontalLayout {
-                            spacing: 12px;
-                            Image {
-                                source: root.preview-image;
-                                width: 128px;
-                                height: 72px;
+                            spacing: 1.4rem;
+                            if !root.preview-failed: Rectangle { // o fundo aparece enquanto não há miniatura
+                                width: 12.8rem;
+                                height: 7.2rem;
+                                border-radius: 1rem;
+                                background: Theme.field-hover;
+                                Image { source: root.preview-image; width: 100%; height: 100%; }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
-                                spacing: 3px;
-                                Label { text: root.preview-title; wrap: word-wrap; }
+                                spacing: 0.3rem;
+                                Label {
+                                    text: root.preview-title;
+                                    color: root.preview-failed ? Theme.error : Theme.text;
+                                    wrap: word-wrap;
+                                }
                                 Hint { text: root.preview-subtitle; }
                                 if root.preview-tag != "": Hint {
                                     text: root.preview-tag;
@@ -438,142 +609,169 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-        }
 
-        Card {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
-                Label { text: "O que baixar"; }
-                Rectangle {
-                    height: 40px;
-                    background: Theme.field;
-                    border-radius: 10px;
-                    HorizontalLayout {
-                        padding: 3px;
-                        Segment { text: "Vídeo"; selected: !root.audio; clicked => { root.audio = false; root.choices-changed(); } }
-                        Segment { text: "Áudio"; selected: root.audio; clicked => { root.audio = true; root.choices-changed(); } }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        preferred-width: 0px; // as duas colunas com a mesma largura
-                        spacing: 4px;
-                        Label { text: "Formato"; }
-                        if !root.audio: Dropdown {
-                            options: root.video-formats;
-                            index <=> root.video-format;
-                            chosen => { root.choices-changed(); }
-                        }
-                        if root.audio: Dropdown {
-                            options: root.audio-formats;
-                            index <=> root.audio-format;
-                            chosen => { root.choices-changed(); }
-                        }
+            Card {
+                VerticalLayout {
+                    padding: 1.6rem;
+                    spacing: 1.2rem;
+                    Heading { text: "O que baixar"; }
+                    ModeSelector {
+                        audio <=> root.audio;
+                        chosen => { root.mode-changed(); }
                     }
                     VerticalLayout {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        preferred-width: 0px; // as duas colunas com a mesma largura
-                        spacing: 4px;
-                        Label { text: "Qualidade"; }
-                        if !root.audio: Dropdown {
-                            options: root.video-qualities;
-                            index <=> root.video-quality;
-                            chosen => { root.choices-changed(); }
-                        }
-                        if root.audio: Dropdown {
-                            options: root.audio-qualities;
-                            index <=> root.audio-quality;
-                            chosen => { root.choices-changed(); }
-                        }
-                    }
-                }
-                if !root.audio && root.may-exceed-1080p(root.video-format, root.video-quality): Hint {
-                    text: "Acima de 1080p, o vídeo pode não abrir no QuickTime (Mac). Use o VLC ou escolha 1080p.";
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 40px;
-                        background: Theme.field;
-                        border-radius: 10px;
+                        spacing: 0.6rem;
                         HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 8px;
-                            Label { text: "Salvar em"; }
-                            Label {
-                                text: root.folder;
-                                color: Theme.muted;
-                                font-weight: 400;
-                                overflow: elide;
+                            spacing: 1.2rem;
+                            VerticalLayout {
                                 horizontal-stretch: 1;
+                                min-width: 0px;
+                                preferred-width: 0px; // as duas colunas com a mesma largura
+                                spacing: 0.4rem;
+                                Hint { text: "Formato"; }
+                                Dropdown {
+                                    label: "Formato";
+                                    options: root.formats;
+                                    index <=> root.format;
+                                    chosen => { root.option-changed(); }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                preferred-width: 0px; // as duas colunas com a mesma largura
+                                spacing: 0.4rem;
+                                Hint { text: "Qualidade"; }
+                                Dropdown {
+                                    label: "Qualidade";
+                                    options: root.qualities;
+                                    index <=> root.quality;
+                                    chosen => { root.option-changed(); }
+                                }
                             }
                         }
+                        if root.quicktime-warning: Hint {
+                            text: "Acima de 1080p, o vídeo pode não abrir no QuickTime (Mac). Use o VLC ou escolha 1080p.";
+                        }
                     }
-                    Button { text: "Alterar"; clicked => { root.choose-folder(); } }
+                    VerticalLayout {
+                        spacing: 0.4rem;
+                        Hint { text: "Salvar em"; }
+                        HorizontalLayout {
+                            spacing: 0.8rem;
+                            Field {
+                                HorizontalLayout {
+                                    padding-left: 1.2rem;
+                                    padding-right: 1.2rem;
+                                    Label { text: root.folder; font-weight: 400; overflow: elide; }
+                                }
+                            }
+                            Button { text: "Alterar"; clicked => { root.choose-folder(); } }
+                        }
+                    }
+                }
+            }
+
+            // O botão "Baixar" e o painel de status ocupam o mesmo lugar
+            if !root.status-visible: Button {
+                text: "Baixar";
+                primary: true;
+                font-size: 1.6rem;
+                height: 5.2rem;
+                clicked => { root.download(); }
+            }
+            if root.status-visible: Card {
+                VerticalLayout {
+                    padding: 1.6rem;
+                    spacing: 0.8rem;
+                    HorizontalLayout {
+                        spacing: 0.8rem;
+                        if root.status-kind == StatusKind.success: VerticalLayout {
+                            alignment: center;
+                            CheckMark { stroke: Theme.success; }
+                        }
+                        Heading {
+                            text: root.cancelling ? "Cancelando…" : root.status-title;
+                            color: root.status-color;
+                            horizontal-stretch: 1;
+                            accessible-live-region: polite; // o leitor de tela avisa quando muda
+                        }
+                        if root.working && root.fraction >= 0: Label { text: round(root.fraction * 100) + "%"; }
+                    }
+                    if root.working: bar := Rectangle {
+                        height: 0.8rem;
+                        border-radius: 0.4rem;
+                        background: Theme.field;
+                        clip: true;
+                        accessible-role: progress-indicator;
+                        accessible-label: "Progresso";
+                        accessible-value: root.fraction >= 0 ? round(root.fraction * 100) + "%" : "";
+                        Rectangle {
+                            // Sem fração: um pedaço da barra vai e volta
+                            property <float> wave: (1 - cos(360deg * mod(animation-tick(), 1.6s) / 1.6s)) / 2;
+                            property <float> filled: max(0, root.fraction);
+                            animate filled { duration: 200ms; easing: ease-out; }
+                            x: root.fraction >= 0 ? 0px : (bar.width - self.width) * self.wave;
+                            width: root.fraction >= 0 ? bar.width * self.filled : bar.width * 30%;
+                            border-radius: 0.4rem;
+                            background: Theme.accent;
+                        }
+                    }
+                    Hint { text: root.cancelling ? "Apagando os arquivos incompletos." : root.status-detail; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 0.8rem;
+                        if root.ready && root.working: Button {
+                            text: "Cancelar";
+                            enabled: !root.cancelling;
+                            clicked => {
+                                root.cancelling = true;
+                                root.cancel();
+                            }
+                        }
+                        if root.ready && (root.status-kind == StatusKind.error || root.status-kind == StatusKind.cancelled): Button {
+                            text: "Voltar";
+                            clicked => { root.back(); }
+                        }
+                        if root.status-kind == StatusKind.error: Button {
+                            text: "Tentar de novo";
+                            primary: true;
+                            clicked => { root.download(); }
+                        }
+                        if root.status-kind == StatusKind.success: Button {
+                            text: "Abrir pasta";
+                            clicked => { root.open-result(); }
+                        }
+                        if root.status-kind == StatusKind.success: Button {
+                            text: "Baixar outro";
+                            primary: true;
+                            clicked => { root.download-another(); }
+                        }
+                    }
                 }
             }
         }
+    }
 
-        // O botão "Baixar" e o painel de status ocupam o mesmo lugar
-        if !root.status-visible: Button {
-            text: "Baixar";
-            primary: true;
-            font-size: 16px;
-            height: 52px;
-            clicked => { root.download(); }
-        }
-        if root.status-visible: Card {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 8px;
-                HorizontalLayout {
-                    Label { text: root.status-title; color: root.status-color; horizontal-stretch: 1; }
-                    if root.status-fraction >= 0: Label { text: round(root.status-fraction * 100) + "%"; }
-                }
-                bar := Rectangle {
-                    height: 8px;
-                    border-radius: 4px;
-                    background: Theme.field;
-                    clip: true;
-                    Rectangle {
-                        // Sem fração: um pedaço da barra vai e volta
-                        property <float> wave: (1 - cos(360deg * mod(animation-tick(), 2s) / 2s)) / 2;
-                        x: root.status-fraction >= 0 ? 0px : (bar.width - self.width) * self.wave;
-                        width: root.status-fraction >= 0 ? bar.width * root.status-fraction : bar.width * 30%;
-                        border-radius: 4px;
-                        background: root.status-kind == StatusKind.working ? Theme.accent : root.status-color;
-                    }
-                }
-                Hint { text: root.status-detail; }
-                HorizontalLayout {
-                    alignment: end;
-                    spacing: 8px;
-                    if root.ready && root.status-kind == StatusKind.working: Button { text: "Cancelar"; clicked => { root.cancel(); } }
-                    if root.ready && (root.status-kind == StatusKind.error || root.status-kind == StatusKind.cancelled): Button {
-                        text: "Voltar";
-                        clicked => { root.back(); }
-                    }
-                    if root.status-kind == StatusKind.error: Button {
-                        text: "Tentar de novo";
-                        primary: true;
-                        clicked => { root.download(); }
-                    }
-                    if root.status-kind == StatusKind.success: Button {
-                        text: "Abrir pasta";
-                        clicked => { root.open-result(); }
-                    }
-                    if root.status-kind == StatusKind.success: Button {
-                        text: "Baixar outro";
-                        primary: true;
-                        clicked => { root.download-another(); }
-                    }
+    // Barra de rolagem: só aparece quando o conteúdo não cabe
+    if page.hidden-height > 0: track := Rectangle {
+        x: root.width - self.width;
+        width: 14px;
+        height: root.height;
+        thumb := Rectangle {
+            property <length> free: track.height - self.height;
+            x: 4px;
+            y: -page.content-y / page.hidden-height * self.free;
+            width: 6px;
+            height: max(40px, track.height * (page.height / page.content-height));
+            border-radius: 3px;
+            background: drag.has-hover || drag.pressed ? Theme.muted : Theme.border;
+            drag := TouchArea {
+                x: -4px;
+                width: 14px;
+                moved => {
+                    page.content-y -= (self.mouse-y - self.pressed-y) / thumb.free * page.hidden-height;
+                    root.keep-in-bounds();
                 }
             }
         }

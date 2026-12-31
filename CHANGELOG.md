@@ -6,6 +6,34 @@ Como usar: antes de lançar uma versão, crie uma seção no topo com o título
 texto da seção para a página da Release. Escreva para quem usa o app.
 -->
 
+## 3.0.0-beta.2
+
+### Novidades
+
+- No Windows, o ícone na barra de tarefas mostra o andamento do download. No Mac e no Linux, a porcentagem aparece no título da janela.
+- Quando o download termina e você está em outra janela, o app avisa: no Windows, o ícone da barra de tarefas fica destacado.
+- Para baixar o mesmo vídeo em outro formato, basta mudar o formato: o botão Baixar volta, sem precisar colar o link de novo.
+- O app abre com o tamanho de janela que você deixou da última vez.
+
+### Correções
+
+- Dava para deixar a janela tão pequena que o conteúdo sumia. Agora ela tem um tamanho mínimo e, se algo não couber, dá para rolar.
+- Em tela cheia, os botões e campos ficavam esticados. Agora o conteúdo fica no centro e tudo aumenta junto com a janela, enquanto você a redimensiona.
+- O app colava sozinho o caminho de um arquivo copiado, como se fosse um link. Agora só cola links da internet.
+- O botão Colar apagava o link do campo quando não havia texto copiado (por exemplo, com uma imagem). Agora ele avisa e mantém o link.
+
+### Melhorias
+
+- Sem o logo e o nome do app no topo, que a barra de título já mostra. O número da versão também foi para lá.
+- Tela mais clara de ler: o azul cheio ficou só para o botão principal, os títulos se destacam e os campos têm contorno.
+- Leitores de tela informam se está em Vídeo ou Áudio e foram preparados para avisar sobre o andamento do download e erros no link.
+- Se o link estiver vazio ou errado, o app explica o que fazer, já na hora de colar.
+- Os menus mostram qual opção está escolhida.
+- Pastas com o caminho longo mostram o final, que é a parte que importa.
+- O app confere se os componentes que ele baixa (yt-dlp, ffmpeg e Deno) chegaram inteiros e sem alteração.
+- Trocar de link rápido interrompe a prévia anterior, em vez de deixá-la rodando à toa.
+- Textos e botões mais fáceis de enxergar, e a barra de progresso some quando o download é cancelado ou falha.
+
 ## 3.0.0-beta.1
 
 Versão de teste. O app foi refeito em outra linguagem (Rust) e ficou mais leve, com a mesma tela e os mesmos recursos da 2.0.0. Suas configurações continuam valendo, e ele usa os componentes que já foram baixados.

@@ -5798,19 +5798,21 @@ dependencies = [
 
 [[package]]
 name = "yt-dlp-gui"
-version = "3.0.0-beta.1"
+version = "3.0.0-beta.2"
 dependencies = [
  "chrono",
  "image",
  "lzma-rust2",
  "rfd",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "slint",
  "slint-build",
  "tar",
  "ureq",
- "windows-sys 0.101.0",
+ "windows",
  "winresource",
  "zip",
 ]

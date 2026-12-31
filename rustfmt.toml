@@ -1,0 +1,3 @@
+# Como o "cargo fmt" arruma o código: linhas de até 120 letras, sem quebrar o que cabe numa só
+max_width = 120
+use_small_heuristics = "Max"

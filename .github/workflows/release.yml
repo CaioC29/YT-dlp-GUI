@@ -29,6 +29,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Conferir a formatação do código
+        run: |
+          if ! cargo fmt --check; then
+            echo "::error::Rode 'cargo fmt' antes de enviar."
+            exit 1
+          fi
+
       - name: Conferir a versão e o CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -65,14 +72,24 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev
 
+      # O clippy aponta erros comuns e jeitos melhores de escrever. Aqui, cada aviso vira erro
+      - name: Verificar o código
+        run: |
+          if ! cargo clippy --locked --all-targets -- -D warnings 2> clippy.txt; then
+            cat clippy.txt
+            echo "::error::$(grep -A4 '^error' clippy.txt | tr '\n\r' '  ' | cut -c1-900)"
+            exit 1
+          fi
+
       - name: Testar
         run: cargo test --locked
 
-      # Baixa o yt-dlp, o ffmpeg e o Deno (~250 MB) e confere se eles rodam neste sistema
+      # Baixa o yt-dlp, o ffmpeg e o Deno (~250 MB) e confere se chegaram
+      # inteiros e se rodam neste sistema
       - name: Testar o download das ferramentas
         run: |
           export YTDLP_GUI_DIR="$RUNNER_TEMP/ferramentas"
-          if cargo test --locked installs_everything -- --ignored --nocapture > ferramentas.txt 2>&1; then
+          if cargo test --locked -- --ignored --nocapture > ferramentas.txt 2>&1; then
             cat ferramentas.txt
             echo "::notice::$(grep -iE 'version|^deno|^20|atualização' ferramentas.txt | cut -c1-60 | tr '\n\r' '| ')"
           else
