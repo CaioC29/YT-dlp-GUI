@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::downloader::Mode;
-use crate::tools::{app_data_dir, home_dir};
+use crate::folders::{app_data_dir, home_dir};
 
 /// O `serde` transforma esta estrutura em JSON e vice-versa, usando os nomes dos campos.
 /// O `default` preenche com o padrão o que faltar no arquivo.
@@ -92,7 +92,7 @@ fn file() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::TempDir;
+    use crate::folders::TempDir;
 
     #[test]
     fn reads_what_version_2_saved() {

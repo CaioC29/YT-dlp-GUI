@@ -94,7 +94,7 @@ jobs:
             echo "::notice::$(grep -iE 'version|^deno|^20|atualização' ferramentas.txt | cut -c1-60 | tr '\n\r' '| ')"
           else
             cat ferramentas.txt
-            echo "::error::$(tail -n 15 ferramentas.txt | tr '\n\r' '  ' | cut -c1-900)"
+            echo "::error::$(grep -A4 panicked ferramentas.txt | tr '\n\r' '  ' | cut -c1-900)"
             exit 1
           fi
 

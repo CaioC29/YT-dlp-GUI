@@ -9,12 +9,42 @@ use std::thread;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::tools::{Canceller, Result, TempDir, Tools, remove_old_folders, ytdlp_command};
-use crate::{link, text};
+use crate::folders::{TempDir, remove_old_folders};
+use crate::process::Canceller;
+use crate::tools::{Tools, ytdlp_command};
+use crate::{Result, link, text};
 
 // ---------------------------------------------------------------------------
 // Opções
 // ---------------------------------------------------------------------------
+/// Os formatos do app. Com uma lista fechada, o compilador cobra o que fazer com cada um: um formato
+/// novo só compila depois de entrar no comando (add_format_args).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Format {
+    Mp4,
+    Mov,
+    Webm,
+    Mp3,
+    M4a,
+    Wav,
+    Opus,
+}
+
+impl Format {
+    /// O nome no menu e no settings.json.
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::Mp4 => "MP4",
+            Format::Mov => "MOV",
+            Format::Webm => "WEBM",
+            Format::Mp3 => "MP3",
+            Format::M4a => "M4A",
+            Format::Wav => "WAV",
+            Format::Opus => "OPUS",
+        }
+    }
+}
+
 /// O `rename` é o nome no settings.json.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Mode {
@@ -29,10 +59,10 @@ pub enum Mode {
 type Quality = (&'static str, Option<u32>);
 
 impl Mode {
-    pub fn formats(self) -> &'static [&'static str] {
+    pub fn formats(self) -> &'static [Format] {
         match self {
-            Mode::Video => &["MP4", "MOV", "WEBM"],
-            Mode::Audio => &["MP3", "M4A", "WAV", "OPUS"],
+            Mode::Video => &[Format::Mp4, Format::Mov, Format::Webm],
+            Mode::Audio => &[Format::Mp3, Format::M4a, Format::Wav, Format::Opus],
         }
     }
 
@@ -59,8 +89,7 @@ impl Mode {
 
 pub struct Request {
     pub url: String,
-    pub mode: Mode,
-    pub format: &'static str,
+    pub format: Format,
     pub quality: Option<u32>,
     pub folder: PathBuf,
     pub playlist: bool,
@@ -71,8 +100,8 @@ pub struct Request {
 /// Até 1080p o YouTube oferece H.264, que abre em qualquer player. Acima disso, costuma ter só
 /// VP9 e AV1, que o QuickTime (Mac) não mostra: toca só o áudio. O MOV não entra aqui porque já
 /// dá preferência ao H.264 (veja add_format_args).
-pub fn may_exceed_1080p(format: &str, quality: Option<u32>) -> bool {
-    format == "MP4" && quality.is_none_or(|height| height > 1080)
+pub fn may_exceed_1080p(format: Format, quality: Option<u32>) -> bool {
+    format == Format::Mp4 && quality.is_none_or(|height| height > 1080)
 }
 
 // ---------------------------------------------------------------------------
@@ -96,34 +125,34 @@ pub fn add_common_args(command: &mut Command, tools: &Tools) {
 }
 
 fn add_format_args(command: &mut Command, r: &Request) {
-    if r.mode == Mode::Audio {
-        let quality = r.quality.map_or("0".into(), |kbps| format!("{kbps}K")); // 0 = a melhor
-        command
-            .args(["-f", "ba/b", "-x", "--audio-format", &r.format.to_lowercase()])
-            .args(["--audio-quality", &quality]);
-        if r.format != "WAV" {
-            command.args(["--embed-thumbnail", "--embed-metadata"]); // WAV não guarda capa
-        }
-        return;
-    }
-
     let res = r.quality.map_or("res".into(), |height| format!("res:{height}"));
     // O YouTube limita a velocidade de cada conexão. A versão m3u8 do mesmo vídeo vem em pedaços,
     // que dá para baixar em paralelo (veja o -N em add_args): fica 2 a 3x mais rápido. O
     // acodec:aac vem antes para isso não mudar a escolha do áudio
     let fast = if link::is_youtube(&r.url) { "acodec:aac,proto:m3u8," } else { "" };
     let (sort, container) = match r.format {
+        // Maior qualidade dentro do limite, preferindo H.264 + M4A (abre em qualquer lugar)
+        Format::Mp4 => (format!("{res},fps,vcodec:h264,{fast}ext:mp4:m4a"), "mp4"),
         // MOV é usado para edição: prioriza H.264 + AAC, que todo editor abre
-        "MOV" => (format!("vcodec:h264,{res},fps,{fast}acodec:aac"), "mov"),
-        "WEBM" => (format!("{res},fps,ext:webm:webm"), "webm/mkv"),
-        // MP4: maior qualidade dentro do limite, preferindo H.264 + M4A (abre em qualquer lugar)
-        _ => (format!("{res},fps,vcodec:h264,{fast}ext:mp4:m4a"), "mp4"),
+        Format::Mov => (format!("vcodec:h264,{res},fps,{fast}acodec:aac"), "mov"),
+        Format::Webm => (format!("{res},fps,ext:webm:webm"), "webm/mkv"),
+        Format::Mp3 | Format::M4a | Format::Wav | Format::Opus => return add_audio_args(command, r),
     };
     command.args(["-S", &sort, "--merge-output-format", container]);
-    if r.format != "WEBM" {
+    if r.format != Format::Webm {
         command.args(["--remux-video", container]);
     }
     command.arg("--embed-metadata");
+}
+
+fn add_audio_args(command: &mut Command, r: &Request) {
+    let quality = r.quality.map_or("0".into(), |kbps| format!("{kbps}K")); // 0 = a melhor
+    command
+        .args(["-f", "ba/b", "-x", "--audio-format", &r.format.name().to_lowercase()])
+        .args(["--audio-quality", &quality]);
+    if r.format != Format::Wav {
+        command.args(["--embed-thumbnail", "--embed-metadata"]); // WAV não guarda capa
+    }
 }
 
 fn add_args(command: &mut Command, tools: &Tools, r: &Request, temp: &Path) {
@@ -189,6 +218,26 @@ pub struct Progress {
     pub index: Option<u64>, // posição na playlist
     pub count: Option<u64>, // total da playlist
     pub title: String,
+}
+
+/// Uma linha da saída do yt-dlp que interessa ao app (veja o --progress-template, no add_args).
+enum Line {
+    Event(Event),
+    File(PathBuf), // um arquivo ficou pronto
+}
+
+fn parse_line(line: &str) -> Option<Line> {
+    let (kind, text) = line.trim_end().split_once(' ')?;
+    match kind {
+        "@@P" => parse_progress(text).map(|progress| Line::Event(Event::Progress(progress))),
+        "@@S" => {
+            let stage: Value = serde_json::from_str(text).ok()?;
+            let name = stage["postprocessor"].as_str().unwrap_or_default();
+            (stage["status"] == "started").then(|| Line::Event(Event::Stage(stage_name(name))))
+        }
+        "@@F" => serde_json::from_str(text).ok().map(Line::File),
+        _ => None,
+    }
 }
 
 /// Lê uma linha @@P: '{dados do download}<Tab>{dados do vídeo}'.
@@ -284,27 +333,13 @@ fn run(tools: &Tools, r: &Request, canceller: &Canceller, on_event: impl Fn(Even
     let stdout = child.stdout.take().expect("stdout foi pedido acima");
     for line in BufReader::new(stdout).split(b'\n') {
         let Ok(line) = line else { break };
-        let line = String::from_utf8_lossy(&line);
-        match line.trim_end().split_once(' ') {
-            Some(("@@P", text)) => {
-                if let Some(progress) = parse_progress(text) {
-                    on_event(Event::Progress(progress));
-                }
-            }
-            Some(("@@S", text)) => {
-                let stage: Value = serde_json::from_str(text).unwrap_or_default();
-                if stage["status"] == "started" {
-                    on_event(Event::Stage(stage_name(stage["postprocessor"].as_str().unwrap_or_default())));
-                }
-            }
-            Some(("@@F", text)) => {
-                let Ok(source) = serde_json::from_str::<PathBuf>(text) else { continue };
-                match move_to_folder(&source, temp.path(), &r.folder) {
-                    Ok(path) => files.push(path),
-                    Err(_) => failures.push("Não consegui salvar o arquivo na pasta escolhida.".to_string()),
-                }
-            }
-            _ => {}
+        match parse_line(&String::from_utf8_lossy(&line)) {
+            Some(Line::Event(event)) => on_event(event),
+            Some(Line::File(source)) => match move_to_folder(&source, temp.path(), &r.folder) {
+                Ok(path) => files.push(path),
+                Err(_) => failures.push("Não consegui salvar o arquivo na pasta escolhida.".to_string()),
+            },
+            None => {}
         }
     }
 
@@ -329,9 +364,9 @@ fn run(tools: &Tools, r: &Request, canceller: &Canceller, on_event: impl Fn(Even
 mod tests {
     use super::*;
 
-    fn command(url: &str, mode: Mode, format: &'static str, quality: Option<u32>, playlist: bool) -> String {
+    fn command(url: &str, format: Format, quality: Option<u32>, playlist: bool) -> String {
         let tools = Tools { ytdlp: "Y".into(), ffmpeg_dir: "F".into(), deno: "D".into() };
-        let r = Request { url: url.into(), mode, format, quality, folder: "P".into(), playlist };
+        let r = Request { url: url.into(), format, quality, folder: "P".into(), playlist };
         let mut command = Command::new("Y");
         add_args(&mut command, &tools, &r, Path::new("T"));
         let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
@@ -341,7 +376,7 @@ mod tests {
     /// Cada opção daqui resolveu um problema de verdade: veja os motivos no CLAUDE.md.
     #[test]
     fn command_keeps_what_we_learned() {
-        let video = command("youtu.be/abc", Mode::Video, "MP4", Some(1080), false);
+        let video = command("youtu.be/abc", Format::Mp4, Some(1080), false);
         for part in
             ["-4", "-N 4", "--encoding utf-8", "--js-runtimes deno:D", "--ffmpeg-location F", "-P T", "--no-playlist"]
         {
@@ -352,19 +387,18 @@ mod tests {
 
         // Fora do YouTube, não procura a versão em pedaços
         assert!(
-            command("https://vimeo.com/1", Mode::Video, "MP4", None, false)
-                .contains(" -S res,fps,vcodec:h264,ext:mp4:m4a ")
+            command("https://vimeo.com/1", Format::Mp4, None, false).contains(" -S res,fps,vcodec:h264,ext:mp4:m4a ")
         );
         assert!(
-            command("youtu.be/abc", Mode::Video, "MOV", Some(720), false)
+            command("youtu.be/abc", Format::Mov, Some(720), false)
                 .contains(" -S vcodec:h264,res:720,fps,acodec:aac,proto:m3u8,acodec:aac ")
         );
         assert!(
-            command("youtu.be/abc", Mode::Video, "WEBM", Some(1440), false)
+            command("youtu.be/abc", Format::Webm, Some(1440), false)
                 .contains(" -S res:1440,fps,ext:webm:webm --merge-output-format webm/mkv ")
         );
 
-        let mp3 = command("youtu.be/abc", Mode::Audio, "MP3", Some(320), true);
+        let mp3 = command("youtu.be/abc", Format::Mp3, Some(320), true);
         assert!(
             mp3.contains(
                 " -x --audio-format mp3 --audio-quality 320K --embed-thumbnail --embed-metadata --yes-playlist "
@@ -372,7 +406,7 @@ mod tests {
             "{mp3}"
         );
         assert!(mp3.contains(" -o %(playlist_title|Playlist)s/%(playlist_index)03d - %(title)s.%(ext)s "), "{mp3}");
-        assert!(!command("youtu.be/abc", Mode::Audio, "WAV", None, false).contains("--embed-thumbnail"));
+        assert!(!command("youtu.be/abc", Format::Wav, None, false).contains("--embed-thumbnail"));
     }
 
     #[test]
@@ -383,11 +417,23 @@ mod tests {
     }
 
     #[test]
+    fn understands_each_line_of_the_output() {
+        let stage = parse_line("@@S {\"status\":\"started\",\"postprocessor\":\"Merger\"}\r");
+        assert!(matches!(stage, Some(Line::Event(Event::Stage("Juntando vídeo e áudio…")))));
+        assert!(parse_line("@@S {\"status\":\"finished\",\"postprocessor\":\"Merger\"}").is_none());
+        let file = parse_line("@@F \"/pasta/V\\u00eddeo.mp4\"");
+        assert!(matches!(file, Some(Line::File(path)) if path == Path::new("/pasta/Vídeo.mp4")));
+        let progress = parse_line("@@P {\"status\":\"finished\"}\t{}");
+        assert!(matches!(progress, Some(Line::Event(Event::Progress(p))) if p.fraction == Some(1.0)));
+        assert!(parse_line("[download] Destination: a.mp4").is_none());
+    }
+
+    #[test]
     fn warns_about_quicktime() {
-        let warned = Mode::Video.qualities().iter().filter(|(_, height)| may_exceed_1080p("MP4", *height));
+        let warned = Mode::Video.qualities().iter().filter(|(_, height)| may_exceed_1080p(Format::Mp4, *height));
         let warned: Vec<_> = warned.map(|(name, _)| *name).collect();
         assert_eq!(warned, ["Melhor disponível", "2160p (4K)", "1440p"]);
-        assert!(!may_exceed_1080p("MOV", Some(2160)) && !may_exceed_1080p("WEBM", None));
+        assert!(!may_exceed_1080p(Format::Mov, Some(2160)) && !may_exceed_1080p(Format::Webm, None));
     }
 
     #[test]

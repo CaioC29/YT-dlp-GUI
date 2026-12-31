@@ -263,6 +263,21 @@ component Dropdown inherits Field {
     }
 }
 
+// Um menu com o nome em cima. Lado a lado, todos ficam com a mesma largura
+component LabeledDropdown inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> options <=> menu.options;
+    in-out property <int> index <=> menu.index;
+    callback chosen <=> menu.chosen;
+
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 0px;
+    spacing: 0.4rem;
+    Hint { text: root.label; }
+    menu := Dropdown { label: root.label; }
+}
+
 // Metade do seletor "Vídeo | Áudio"
 component Segment inherits Rectangle {
     in property <string> text;
@@ -420,6 +435,7 @@ export component MainWindow inherits Window {
     property <bool> cancelling; // clicou em "Cancelar" e o download ainda está parando
     changed status-kind => {
         root.cancelling = false;
+        root.show-status();
         root.progress-changed();
     }
     changed fraction => { root.progress-changed(); }
@@ -447,7 +463,7 @@ export component MainWindow inherits Window {
     out property <length> content-height: content.preferred-height;
     changed content-height => {
         root.content-height-changed();
-        root.show-status();
+        root.keep-in-bounds();
     }
     changed height => { root.keep-in-bounds(); }
     changed status-visible => {
@@ -460,7 +476,8 @@ export component MainWindow inherits Window {
         }
     }
 
-    // O painel do download fica no fim da tela: numa janela baixa, rola até ele
+    // O painel do download fica no fim da tela: numa janela baixa, rola até ele quando ele aparece ou
+    // quando o download termina. No resto do tempo, a pessoa pode estar mexendo lá em cima
     function show-status() {
         if (root.status-visible) {
             page.content-y = -page.hidden-height;
@@ -623,31 +640,17 @@ export component MainWindow inherits Window {
                         spacing: 0.6rem;
                         HorizontalLayout {
                             spacing: 1.2rem;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                preferred-width: 0px; // as duas colunas com a mesma largura
-                                spacing: 0.4rem;
-                                Hint { text: "Formato"; }
-                                Dropdown {
-                                    label: "Formato";
-                                    options: root.formats;
-                                    index <=> root.format;
-                                    chosen => { root.option-changed(); }
-                                }
+                            LabeledDropdown {
+                                label: "Formato";
+                                options: root.formats;
+                                index <=> root.format;
+                                chosen => { root.option-changed(); }
                             }
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                preferred-width: 0px; // as duas colunas com a mesma largura
-                                spacing: 0.4rem;
-                                Hint { text: "Qualidade"; }
-                                Dropdown {
-                                    label: "Qualidade";
-                                    options: root.qualities;
-                                    index <=> root.quality;
-                                    chosen => { root.option-changed(); }
-                                }
+                            LabeledDropdown {
+                                label: "Qualidade";
+                                options: root.qualities;
+                                index <=> root.quality;
+                                chosen => { root.option-changed(); }
                             }
                         }
                         if root.quicktime-warning: Hint {

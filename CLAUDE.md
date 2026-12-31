@@ -16,6 +16,7 @@ motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
 2. **Esperando:** o usuário testa no Windows e no Mac, e amigos dele no Linux. Na beta.1, ele achou
    problemas no tamanho da janela, corrigidos para a `beta.2`. Ninguém ainda viu a tela nem
    baixou vídeos com a versão em Rust no Mac e no Linux.
+   A `beta.2` está pronta, mas **não a publique sem o ok do usuário**: ele ainda está testando (30/12/2026).
 3. Com os testes aprovados e o ok do usuário, juntar na `main` e lançar a `3.0.0`. O README da `main` continua o da 2.0.0 até lá.
 
 ## Prioridades do usuário (guiam todas as decisões)
@@ -58,7 +59,7 @@ motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
   alterar) numa página pública, de preferência onde o app é baixado. Ele está no README, e o
   `release.yml` o põe em toda Release. Não tire.
 - **Ferramentas externas baixadas pelo próprio app** na primeira execução, para a pasta
-  `tools::app_data_dir()/bin` (no Windows: `%LOCALAPPDATA%\YT-dlp-GUI\bin`):
+  `folders::app_data_dir()/bin` (no Windows: `%LOCALAPPDATA%\YT-dlp-GUI\bin`):
   - yt-dlp: executável oficial (`releases/latest/download/yt-dlp.exe`, `yt-dlp_macos`,
     `yt-dlp_linux[_aarch64]`). `yt-dlp -U` roda uma vez por dia.
   - ffmpeg/ffprobe: primeiro procura um ffmpeg já instalado (PATH e, no Mac/Linux,
@@ -79,10 +80,10 @@ motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
 - **Linux:** em sessões X11, o Slint precisa da `libxkbcommon-x11`; sem ela, o app avisa e fecha
   (`check_keyboard_library`). O `rfd` fica sem as opções padrão, que exigiriam a biblioteca do Wayland.
 - **Conferência dos downloads:** cada ferramenta é comparada com o código SHA-256 que o site publica
-  (`tools::published_sha256`). Se o código vier diferente, a instalação para. Se o site não o publicar
-  mais, o app segue sem conferir, para não parar de funcionar, e o teste `sites_publish_the_codes` avisa
+  (`net::published_sha256`). Se o código vier diferente, a instalação para; se a internet ou o site falhar
+  nessa hora, também. Só se o site não o publicar mais (404), o app segue sem conferir, para não parar de funcionar, e o teste `sites_publish_the_codes` avisa
   no GitHub.
-- **IPv4 primeiro** também nos downloads das ferramentas (`tools::http_get`): na conexão do usuário,
+- **IPv4 primeiro** também nos downloads das ferramentas (`net::http_get`): na conexão do usuário,
   o site do ffmpeg levou 9 minutos pelo IPv6 e segundos pelo IPv4.
 
 ## Estrutura
@@ -110,7 +111,8 @@ motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
   "terminou" é uma faixa mais larga que a barra de erro, com cor parecida: não confunda nos testes.
 - `src/preview.rs`: prévia do link (`yt-dlp -J --flat-playlist --no-playlist`) e miniatura. Trocar de link
   encerra a prévia anterior.
-- `src/downloader.rs`: as opções dos menus (`Mode`), montagem do comando (`add_args`) e
+- `src/downloader.rs`: as opções dos menus (`Mode` e `Format`, listas fechadas: um formato novo só
+  compila depois de entrar no comando), montagem do comando (`add_args`) e
   progresso. O yt-dlp imprime linhas que o app lê: `@@P` para progresso, `@@S` para etapas de
   pós-processamento e `@@F` para o arquivo final. Os campos vêm em JSON (conversão `j` do modelo de
   saída), só com ASCII, porque o `yt-dlp.exe` escreve em cp1252 no Windows. O `--encoding utf-8`
@@ -118,8 +120,11 @@ motivos estão em `docs/migracao-rust.md`. Etapas 1 a 6 concluídas; falta a 7:
   novo e substitui.
 - `src/text.rs`: textos da tela (tempo, velocidade, pastas) e tradução dos erros (`friendly_error`).
 - `src/link.rs`: perguntas sobre o link colado (parece válido? é do YouTube? tem playlist?).
-- `src/tools.rs`: pastas, downloads, extração, cancelamento (`Canceller`) e processos (sem janela de console no Windows; grupo
-  de processos no Mac e no Linux, para o cancelamento encerrar tudo).
+- `src/tools.rs`: o yt-dlp, o ffmpeg e o Deno: instalação, atualização e o comando do yt-dlp (`ytdlp_command`).
+- `src/net.rs`: internet (`http_get`, downloads e conferência SHA-256).
+- `src/process.rs`: programas externos: sem janela de console no Windows, em grupo no Mac e no Linux (para o
+  cancelamento encerrar tudo), limite de tempo e cancelamento (`Canceller`).
+- `src/folders.rs`: pastas do usuário e do app, e as temporárias, que se apagam sozinhas (`TempDir`).
 - `src/settings.rs`: `settings.json`, com os mesmos campos da 2.0.0 e o tamanho da janela (`window`).
 - `src/updates.rs`: aviso de versão nova. A cada abertura, consulta as Releases pela API do GitHub
   e, se houver uma mais nova, mostra uma faixa com um botão que abre a página da Release (não se

@@ -4,8 +4,3 @@
 # Python (usado só pelo assets/gerar_icones.py)
 __pycache__/
 .venv/
-
-# Sobras da versão antiga, em Python
-/build/
-/dist/
-*.spec

@@ -8,21 +8,24 @@ pub fn normalize(link: &str) -> String {
 
 /// O site do link (ex.: "www.youtube.com").
 fn host(link: &str) -> String {
-    let link = normalize(link);
-    let rest = link.split_once("://").map_or("", |(_, rest)| rest);
-    rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase()
+    let full = normalize(link);
+    let rest = full.split_once("://").map_or("", |(_, rest)| rest);
+    let mut site = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Usuário e senha (https://eu:senha@site.com). Sem o https://, seria um e-mail
+    if link.contains("://") {
+        site = site.rsplit('@').next().unwrap_or(site);
+    }
+    site.to_lowercase()
 }
 
 /// Parece um link da internet? (e não uma frase, um arquivo do computador...)
 pub fn looks_valid(text: &str) -> bool {
     let site = host(text);
     let site = site.split(':').next().unwrap_or(""); // sem a porta (ex.: site.com:8080)
+    let site = site.strip_suffix('.').unwrap_or(site); // "site.com." também é um endereço
     let is_web = normalize(text).to_lowercase().starts_with("http");
     let has_parts = site.contains('.') && site.split('.').all(|part| !part.is_empty());
-    is_web
-        && has_parts
-        && site.chars().all(|c| c.is_alphanumeric() || c == '.' || c == '-')
-        && !text.trim().contains(' ')
+    is_web && has_parts && site.chars().all(|c| c.is_alphanumeric() || ".-_".contains(c)) && !text.trim().contains(' ')
 }
 
 pub fn is_youtube(link: &str) -> bool {
@@ -50,6 +53,15 @@ fn has_parameter(link: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_unusual_addresses() {
+        for link in ["https://meu_canal.site.com/v.mp4", "https://eu:senha@site.com/v.mp4", "https://site.com./v.mp4"] {
+            assert!(looks_valid(link), "{link}");
+        }
+        assert!(!looks_valid("eu@site.com")); // um e-mail copiado não é um link
+        assert!(!is_youtube("https://youtube.com@site.com/x")); // o site é o que vem depois do @
+    }
 
     #[test]
     fn understands_links() {

@@ -5,7 +5,7 @@
 use semver::Version;
 use serde::Deserialize;
 
-use crate::tools::http_get;
+use crate::net::http_get;
 
 const RELEASES_API: &str = "https://api.github.com/repos/CaioC29/YT-dlp-GUI/releases?per_page=30";
 const RELEASE_PAGE: &str = "https://github.com/CaioC29/YT-dlp-GUI/releases/tag/";

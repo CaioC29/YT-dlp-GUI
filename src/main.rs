@@ -6,8 +6,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod downloader;
+mod folders;
 mod link;
+mod net;
 mod preview;
+mod process;
 mod settings;
 #[cfg(windows)]
 mod taskbar;
@@ -24,10 +27,11 @@ use std::time::Duration;
 
 use slint::{CloseRequestResponse, ModelRc, SharedString, Timer, TimerMode};
 
-use downloader::{Event, Mode, Outcome, Request, may_exceed_1080p};
+use downloader::{Event, Format, Mode, Outcome, Request, may_exceed_1080p};
 use preview::{LinkKind, Preview};
+use process::Canceller;
 use settings::Settings;
-use tools::{Canceller, Tools};
+use tools::Tools;
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION"); // a versão que está no Cargo.toml
 
@@ -47,6 +51,10 @@ struct State {
     link_kind: Option<LinkKind>,            // None = a prévia ainda não carregou
     last_clipboard: String,                 // último link colado sozinho
 }
+
+/// O resultado de algo que pode falhar. O erro pode ser de qualquer tipo, até um texto: o `?`
+/// converte sozinho.
+type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
 // O estado só existe na thread da tela. As outras threads nunca mexem nele: elas pedem para a
 // tela rodar um trecho de código (in_background e upgrade_in_event_loop).
@@ -171,7 +179,7 @@ fn set_up(window: &MainWindow) {
         Ok((tools, updated.then_some(today)))
     };
 
-    in_background(window, work, |window, result: tools::Result<_>| match result {
+    in_background(window, work, |window, result: Result<_>| match result {
         Ok((tools, updated)) => {
             STATE.with_borrow_mut(|state| {
                 state.tools = Some(tools);
@@ -228,12 +236,12 @@ fn show_options(window: &MainWindow) {
     STATE.with_borrow_mut(|state| {
         let mode = state.settings.mode;
         let (formats, qualities) = (mode.formats(), mode.qualities());
-        window.set_formats(model(formats.iter().copied()));
+        window.set_formats(model(formats.iter().map(|format| format.name())));
         window.set_qualities(model(qualities.iter().map(|(name, _)| *name)));
 
         // Se a opção salva não existir mais, fica a primeira
         let (format, quality) = state.settings.choices();
-        window.set_format(formats.iter().position(|name| name == format).unwrap_or(0) as i32);
+        window.set_format(formats.iter().position(|option| option.name() == format).unwrap_or(0) as i32);
         window.set_quality(qualities.iter().position(|(name, _)| name == quality).unwrap_or(0) as i32);
     });
     warn_about_quicktime(window);
@@ -252,7 +260,7 @@ fn save_options(window: &MainWindow) {
     STATE.with_borrow_mut(|state| {
         let mode = state.settings.mode;
         let (format, quality) = state.settings.choices();
-        *format = mode.formats()[window.get_format() as usize].into();
+        *format = mode.formats()[window.get_format() as usize].name().into();
         *quality = mode.qualities()[window.get_quality() as usize].0.into();
         state.settings.save();
     });
@@ -269,13 +277,13 @@ fn offer_download(window: &MainWindow) {
 }
 
 /// As opções que estão na tela: o formato e o limite de qualidade.
-fn chosen_options(window: &MainWindow) -> (Mode, &'static str, Option<u32>) {
+fn chosen_options(window: &MainWindow) -> (Format, Option<u32>) {
     let mode = STATE.with_borrow(|state| state.settings.mode);
-    (mode, mode.formats()[window.get_format() as usize], mode.qualities()[window.get_quality() as usize].1)
+    (mode.formats()[window.get_format() as usize], mode.qualities()[window.get_quality() as usize].1)
 }
 
 fn warn_about_quicktime(window: &MainWindow) {
-    let (_, format, quality) = chosen_options(window);
+    let (format, quality) = chosen_options(window);
     window.set_quicktime_warning(may_exceed_1080p(format, quality));
 }
 
@@ -428,7 +436,7 @@ fn download(window: &MainWindow) {
         return;
     }
 
-    let (mode, format, quality) = chosen_options(window);
+    let (format, quality) = chosen_options(window);
     let request = STATE.with_borrow_mut(|state| {
         state.saved.clear();
         state.downloaded_url = url.clone();
@@ -438,7 +446,7 @@ fn download(window: &MainWindow) {
             Some(LinkKind::Playlist) => true,
             None => link::is_playlist_only(&url), // clicou antes de a prévia carregar
         };
-        Request { url, mode, format, quality, folder: state.folder.clone(), playlist }
+        Request { url, format, quality, folder: state.folder.clone(), playlist }
     });
     show_status(
         window,

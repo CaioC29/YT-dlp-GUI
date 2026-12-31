@@ -8,8 +8,10 @@ use serde_json::Value;
 use slint::{Image, SharedPixelBuffer};
 
 use crate::downloader::add_common_args;
-use crate::tools::{Canceller, Result, Tools, http_get, run_with_timeout, ytdlp_command};
-use crate::{link, text};
+use crate::net::http_get;
+use crate::process::{Canceller, run_with_timeout};
+use crate::tools::{Tools, ytdlp_command};
+use crate::{Result, link, text};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum LinkKind {

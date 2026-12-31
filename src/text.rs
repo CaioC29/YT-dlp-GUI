@@ -3,7 +3,7 @@
 use std::path::{MAIN_SEPARATOR_STR as SEPARATOR, Path};
 
 use crate::downloader::Progress;
-use crate::tools::home_dir;
+use crate::folders::home_dir;
 
 const PRIVATE: &str = "Este vídeo é privado.";
 const UNAVAILABLE: &str = "Este vídeo não está disponível.";
